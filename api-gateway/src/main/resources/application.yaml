@@ -4,13 +4,16 @@ server:
 spring:
   application:
     name: api-gateway
+  main:
+    web-application-type: reactive
   cloud:
     gateway:
       server:
         webflux:
           default-filters:
-            - DedupeResponseHeader=Access-Control-Allow-Credentials Access-Control-Allow-Origin
+            - DedupeResponseHeader=Access-Control-Allow-Credentials Access-Control-Allow-Origin RETAIN_FIRST
           globalcors:
+            add-to-simple-url-handler-mapping: true
             cors-configurations:
               '[/**]':
                 allowedOriginPatterns:
@@ -24,13 +27,13 @@ spring:
                   - DELETE
                   - OPTIONS
                 allowedHeaders:
-                  - Authorization
-                  - Content-Type
+                  - "*"
                 allowCredentials: true
+                maxAge: 3600
           routes:
-#             1. Identity Service (8080)
+            # 1. Identity Service (8081)
             - id: identity-service
-              uri: ${IDENTITY_SERVICE_URL}
+              uri: ${IDENTITY_SERVICE_URL:http://localhost:8081}
               predicates:
                 - Path=/api/v1/auth/**,/api/v1/users/**
 
