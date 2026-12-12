@@ -1,5 +1,6 @@
 package com.applyflow.identity_service.controllers;
 
+import com.applyflow.identity_service.dtos.AccountDeletionResponse;
 import com.applyflow.identity_service.dtos.LogoutDTO;
 import com.applyflow.identity_service.dtos.UserDTO;
 import com.applyflow.identity_service.dtos.login.LoginRequestDTO;
@@ -14,7 +15,9 @@ import com.applyflow.identity_service.dtos.refresh_token.RefreshTokenResponseDTO
 import com.applyflow.identity_service.dtos.register.RegisterRequestDTO;
 import com.applyflow.identity_service.dtos.register.RegisterResponseDTO;
 import com.applyflow.identity_service.dtos.register.VerifySignupOtpRequestDTO;
+import com.applyflow.identity_service.entities.UserEntity;
 import com.applyflow.identity_service.exceptions.InvalidTokenException;
+import com.applyflow.identity_service.services.AccountDeletionService;
 import com.applyflow.identity_service.services.AuthService;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
@@ -26,6 +29,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Duration;
@@ -41,6 +45,7 @@ public class AuthController {
     private static final String ACCESS_COOKIE_PATH = "/";
 
     private final AuthService authService;
+    private final AccountDeletionService accountDeletionService;
 
     @Value("${server.servlet.context-path:}")
     private String contextPath;
@@ -131,6 +136,19 @@ public class AuthController {
     @GetMapping("/users/me")
     public ResponseEntity<UserDTO> getAccountDetails() {
         return ResponseEntity.ok(authService.getAccountDetails());
+    }
+
+    @DeleteMapping("/users/me")
+    public ResponseEntity<AccountDeletionResponse> deleteAccount(
+            @AuthenticationPrincipal UserEntity currentUser,
+            HttpServletResponse response
+    ) {
+        if (currentUser == null) {
+            throw new InvalidTokenException("Unauthenticated request.");
+        }
+        AccountDeletionResponse deletionResponse = accountDeletionService.deleteAccount(currentUser.getId());
+        clearAuthCookies(response);
+        return ResponseEntity.ok(deletionResponse);
     }
 
     private Optional<String> extractCookieValue(HttpServletRequest request) {
