@@ -28,11 +28,11 @@ spring:
                   - Content-Type
                 allowCredentials: true
           routes:
-            # 1. Identity Service (8080)
-#            - id: identity-service
-#              uri: ${IDENTITY_SERVICE_URL:http://localhost:8080}
-#              predicates:
-#                - Path=/api/v1/auth/**,/api/v1/users/**
+             1. Identity Service (8080)
+            - id: identity-service
+              uri: ${IDENTITY_SERVICE_URL}
+              predicates:
+                - Path=/api/v1/auth/**,/api/v1/users/**
 
 jwt:
   secret:
