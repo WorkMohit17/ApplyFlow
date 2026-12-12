@@ -11,6 +11,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -74,7 +76,17 @@ public class OtpServiceImpl implements OtpService {
         }
 
         otpVerificationRepository.save(entity);
-        emailService.sendOtpEmail(normalizedEmail, rawOtp, purpose);
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    emailService.sendOtpEmail(normalizedEmail, rawOtp, purpose);
+                }
+            });
+        } else {
+            emailService.sendOtpEmail(normalizedEmail, rawOtp, purpose);
+        }
     }
 
     @Override
