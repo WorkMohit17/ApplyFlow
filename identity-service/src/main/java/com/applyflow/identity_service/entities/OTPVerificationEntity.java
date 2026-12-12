@@ -43,6 +43,12 @@ public class OTPVerificationEntity {
     @Column(name = "purpose", nullable = false, length = 30)
     private OTPPurpose purpose;
 
+    @Column(name = "pending_full_name", length = 100)
+    private String pendingFullName;
+
+    @Column(name = "pending_password_hash", length = 255)
+    private String pendingPasswordHash;
+
     @NotBlank
     @Column(name = "otp_hash", nullable = false, length = 255)
     private String otpHash;
