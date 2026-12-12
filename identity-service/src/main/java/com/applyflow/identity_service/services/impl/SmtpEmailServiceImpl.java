@@ -16,7 +16,7 @@ import java.nio.charset.StandardCharsets;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class SmtpEmailService implements com.applyflow.identity_service.services.EmailService {
+public class SmtpEmailServiceImpl implements com.applyflow.identity_service.services.EmailService {
 
     private final JavaMailSender mailSender;
 
