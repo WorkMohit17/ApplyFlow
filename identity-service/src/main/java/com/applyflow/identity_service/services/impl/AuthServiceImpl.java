@@ -23,6 +23,7 @@ import com.applyflow.identity_service.exceptions.AccountInactiveException;
 import com.applyflow.identity_service.exceptions.BadRequestException;
 import com.applyflow.identity_service.exceptions.InvalidTokenException;
 import com.applyflow.identity_service.exceptions.ResourceAlreadyExistsException;
+import com.applyflow.identity_service.publisher.IdentityEventPublisher;
 import com.applyflow.identity_service.repositories.RefreshTokenRepository;
 import com.applyflow.identity_service.repositories.UserRepository;
 import com.applyflow.identity_service.services.AuthService;
@@ -42,6 +43,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -53,6 +56,7 @@ import java.util.HexFormat;
 @RequiredArgsConstructor
 public class AuthServiceImpl implements AuthService {
 
+    private final IdentityEventPublisher identityEventPublisher;
     private final AuthenticationManager authenticationManager;
     private final PasswordEncoder passwordEncoder;
     private final ModelMapper mapper;
@@ -118,6 +122,9 @@ public class AuthServiceImpl implements AuthService {
         UserEntity saved = userRepository.save(user);
 
         UserDTO userDTO = mapper.map(saved, UserDTO.class);
+
+        publishAfterCommit(() -> identityEventPublisher.publishUserRegistered(saved));
+
         String accessToken = jwtService.generateAccessToken(saved);
         String refreshToken = issueAndPersistRefreshToken(saved);
 
@@ -285,6 +292,19 @@ public class AuthServiceImpl implements AuthService {
 
         UserEntity freshUser = userService.getUserById(principal.getId());
         return mapper.map(freshUser, UserDTO.class);
+    }
+
+    private void publishAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
     }
 
     private String issueAndPersistRefreshToken(UserEntity user) {

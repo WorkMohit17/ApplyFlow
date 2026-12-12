@@ -5,6 +5,7 @@ import com.applyflow.identity_service.entities.DeletedAccountTombstoneEntity;
 import com.applyflow.identity_service.entities.UserEntity;
 import com.applyflow.identity_service.enums.UserStatus;
 import com.applyflow.identity_service.exceptions.ResourceNotFoundException;
+import com.applyflow.identity_service.publisher.IdentityEventPublisher;
 import com.applyflow.identity_service.repositories.DeletedAccountTombstoneRepository;
 import com.applyflow.identity_service.repositories.RefreshTokenRepository;
 import com.applyflow.identity_service.repositories.UserRepository;
@@ -24,6 +25,7 @@ public class AccountDeletionServiceImpl implements AccountDeletionService {
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final DeletedAccountTombstoneRepository tombstoneRepository;
+    private final IdentityEventPublisher identityEventPublisher;
     private final TransactionTemplate transactionTemplate;
 
     @Override
@@ -39,7 +41,7 @@ public class AccountDeletionServiceImpl implements AccountDeletionService {
 
         LocalDateTime now = LocalDateTime.now();
 
-        return transactionTemplate.execute(status -> {
+        AccountDeletionResponse response = transactionTemplate.execute(status -> {
             Optional<DeletedAccountTombstoneEntity> doubleCheck = tombstoneRepository.findById(userId);
             if (doubleCheck.isPresent()) {
                 return new AccountDeletionResponse(userId, "DELETED", true, doubleCheck.get().getDeletedAt());
@@ -50,7 +52,7 @@ public class AccountDeletionServiceImpl implements AccountDeletionService {
 
             if (user.getStatus() == UserStatus.DELETED) {
                 tombstoneRepository.save(new DeletedAccountTombstoneEntity(userId, now));
-                return new AccountDeletionResponse(userId, "DELETED", true, now);
+                return new AccountDeletionResponse(userId, "DELETED", false, now);
             }
 
             refreshTokenRepository.revokeAllActiveByUserId(userId, now);
@@ -68,5 +70,11 @@ public class AccountDeletionServiceImpl implements AccountDeletionService {
 
             return new AccountDeletionResponse(userId, "DELETED", false, now);
         });
+
+        if (response != null && !response.isAlreadyDeleted()) {
+            identityEventPublisher.publishUserDeleted(userId, response.getDeletedAt());
+        }
+
+        return response;
     }
 }
