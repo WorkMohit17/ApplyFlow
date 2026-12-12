@@ -24,7 +24,6 @@ public interface AuthService {
 
     void logout(LogoutDTO request);
 
-    ForgetPasswordResponseDTO forgetPassword(ForgetPasswordRequestDTO request);
     void resetPassword(ResetPasswordRequestDTO request);
     OtpSentResponseDTO requestForgotPasswordOtp(ForgetPasswordRequestDTO request);
     ForgetPasswordResponseDTO verifyForgotPasswordOtp(VerifyForgotPasswordOtpRequestDTO request);

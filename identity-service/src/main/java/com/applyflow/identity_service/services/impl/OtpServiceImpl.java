@@ -5,6 +5,7 @@ import com.applyflow.identity_service.enums.OTPPurpose;
 import com.applyflow.identity_service.enums.OTPStatus;
 import com.applyflow.identity_service.exceptions.BadRequestException;
 import com.applyflow.identity_service.repositories.OTPVerificationRepository;
+import com.applyflow.identity_service.services.EmailService;
 import com.applyflow.identity_service.services.OtpService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,13 +29,11 @@ public class OtpServiceImpl implements OtpService {
     public static final int OTP_EXPIRATION_MINUTES = 5;
     public static final int RESEND_COOLDOWN_SECONDS = 60;
     public static final int MAX_INCORRECT_ATTEMPTS = 5;
-    public static final int MAX_REQUESTS_PER_HOUR = 5;
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final OTPVerificationRepository otpVerificationRepository;
-
-    private final SmtpEmailServiceImpl emailService;
+    private final EmailService emailService;
 
     @Value("${otp.secret.pepper}")
     private String otpPepper;
@@ -43,24 +42,35 @@ public class OtpServiceImpl implements OtpService {
     @Transactional
     public void generateAndSendOtp(String normalizedEmail, OTPPurpose purpose, String pendingFullName, String pendingPasswordHash) {
         LocalDateTime now = LocalDateTime.now();
+
         OTPVerificationEntity entity = otpVerificationRepository
                 .findByEmailAndPurpose(normalizedEmail, purpose)
                 .orElseGet(OTPVerificationEntity::new);
 
+        if (entity.getId() != null
+                && entity.getStatus() == OTPStatus.PENDING
+                && entity.getLastSentAt() != null
+                && entity.getLastSentAt().plusSeconds(RESEND_COOLDOWN_SECONDS).isAfter(now)) {
+            throw new BadRequestException("Please wait before requesting another OTP.");
+        }
+
+        String rawOtp = generateSixDigitOtp();
+
         entity.setEmail(normalizedEmail);
         entity.setPurpose(purpose);
-        entity.setOtpHash(pendingPasswordHash);
+        entity.setOtpHash(hmacHash(normalizedEmail, purpose, rawOtp));
         entity.setStatus(OTPStatus.PENDING);
+        entity.setAttemptCount(0);
         entity.setExpiresAt(now.plusMinutes(OTP_EXPIRATION_MINUTES));
         entity.setLastSentAt(now);
         entity.setUsedAt(null);
 
-        String rawOtp = generateSixDigitOtp();
-        entity.setOtpHash(hmacHash(normalizedEmail, purpose, rawOtp));
-
         if (purpose == OTPPurpose.REGISTRATION) {
             entity.setPendingFullName(pendingFullName);
             entity.setPendingPasswordHash(pendingPasswordHash);
+        } else {
+            entity.setPendingFullName(null);
+            entity.setPendingPasswordHash(null);
         }
 
         otpVerificationRepository.save(entity);
@@ -68,7 +78,7 @@ public class OtpServiceImpl implements OtpService {
     }
 
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = BadRequestException.class)
     public OTPVerificationEntity verifyAndConsumeOtp(String normalizedEmail, OTPPurpose purpose, String rawOtp) {
         OTPVerificationEntity entity = otpVerificationRepository
                 .findByEmailAndPurpose(normalizedEmail, purpose)
@@ -76,12 +86,20 @@ public class OtpServiceImpl implements OtpService {
 
         LocalDateTime now = LocalDateTime.now();
 
-        if(entity.getUsedAt() != null){
+        if (entity.getUsedAt() != null || entity.getStatus() == OTPStatus.VERIFIED) {
             throw new BadRequestException("This OTP has already been used. Request a new OTP.");
         }
 
-        if(entity.getExpiresAt().isBefore(now)){
+        if (entity.getExpiresAt().isBefore(now)) {
+            entity.setStatus(OTPStatus.EXPIRED);
+            otpVerificationRepository.save(entity);
             throw new BadRequestException("This OTP has already expired. Request a new OTP.");
+        }
+
+        if (entity.getAttemptCount() >= MAX_INCORRECT_ATTEMPTS) {
+            entity.setStatus(OTPStatus.EXPIRED);
+            otpVerificationRepository.save(entity);
+            throw new BadRequestException("Maximum verification attempts exceeded. Request a new OTP.");
         }
 
         String expectedHash = entity.getOtpHash();
@@ -92,10 +110,16 @@ public class OtpServiceImpl implements OtpService {
                 incomingHash.getBytes(StandardCharsets.UTF_8)
         );
 
-        if(!matches){
-            throw new BadRequestException("Invalid OTP hash. Request a new OTP.");
+        if (!matches) {
+            entity.setAttemptCount(entity.getAttemptCount() + 1);
+            if (entity.getAttemptCount() >= MAX_INCORRECT_ATTEMPTS) {
+                entity.setStatus(OTPStatus.EXPIRED);
+            }
+            otpVerificationRepository.save(entity);
+            throw new BadRequestException("Invalid OTP. Please try again.");
         }
 
+        entity.setStatus(OTPStatus.VERIFIED);
         entity.setUsedAt(now);
         return otpVerificationRepository.save(entity);
     }
@@ -117,5 +141,4 @@ public class OtpServiceImpl implements OtpService {
             throw new IllegalStateException("Failed to compute OTP HMAC", e);
         }
     }
-
 }

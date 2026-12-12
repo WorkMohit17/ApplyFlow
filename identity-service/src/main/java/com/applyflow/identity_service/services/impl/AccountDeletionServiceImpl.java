@@ -4,6 +4,7 @@ import com.applyflow.identity_service.dtos.AccountDeletionResponse;
 import com.applyflow.identity_service.entities.DeletedAccountTombstoneEntity;
 import com.applyflow.identity_service.entities.UserEntity;
 import com.applyflow.identity_service.enums.UserStatus;
+import com.applyflow.identity_service.exceptions.ResourceNotFoundException;
 import com.applyflow.identity_service.repositories.DeletedAccountTombstoneRepository;
 import com.applyflow.identity_service.repositories.RefreshTokenRepository;
 import com.applyflow.identity_service.repositories.UserRepository;
@@ -14,6 +15,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.Optional;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -22,7 +24,6 @@ public class AccountDeletionServiceImpl implements AccountDeletionService {
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final DeletedAccountTombstoneRepository tombstoneRepository;
-
     private final TransactionTemplate transactionTemplate;
 
     @Override
@@ -33,8 +34,7 @@ public class AccountDeletionServiceImpl implements AccountDeletionService {
 
         Optional<DeletedAccountTombstoneEntity> existingTombstone = tombstoneRepository.findById(userId);
         if (existingTombstone.isPresent()) {
-            LocalDateTime deletedAt = existingTombstone.get().getDeletedAt();
-            return new AccountDeletionResponse(userId, "DELETED", true, deletedAt);
+            return new AccountDeletionResponse(userId, "DELETED", true, existingTombstone.get().getDeletedAt());
         }
 
         LocalDateTime now = LocalDateTime.now();
@@ -45,20 +45,24 @@ public class AccountDeletionServiceImpl implements AccountDeletionService {
                 return new AccountDeletionResponse(userId, "DELETED", true, doubleCheck.get().getDeletedAt());
             }
 
-            UserEntity user = userRepository.findById(userId).orElse(null);
-            if (user == null || user.getStatus() == UserStatus.DELETED) {
+            UserEntity user = userRepository.findById(userId)
+                    .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
+
+            if (user.getStatus() == UserStatus.DELETED) {
                 tombstoneRepository.save(new DeletedAccountTombstoneEntity(userId, now));
                 return new AccountDeletionResponse(userId, "DELETED", true, now);
             }
 
-            int revokedSessions = refreshTokenRepository.revokeAllActiveByUserId(userId, now);
+            refreshTokenRepository.revokeAllActiveByUserId(userId, now);
 
-            user.setEmail("deleted_" + userId + "@anonymized.applyflow.local");
-            user.setFullName("Deleted User");
-            user.setPasswordHash(null);
-            user.setStatus(UserStatus.DELETED);
-            user.setRefreshTokens(null);
-            userRepository.save(user);
+            UserEntity managedUser = userRepository.findById(userId)
+                    .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
+
+            managedUser.setEmail("deleted_" + userId + "@anonymized.applyflow.local");
+            managedUser.setFullName("Deleted User");
+            managedUser.setPasswordHash("DELETED_" + UUID.randomUUID());
+            managedUser.setStatus(UserStatus.DELETED);
+            userRepository.save(managedUser);
 
             tombstoneRepository.save(new DeletedAccountTombstoneEntity(userId, now));
 

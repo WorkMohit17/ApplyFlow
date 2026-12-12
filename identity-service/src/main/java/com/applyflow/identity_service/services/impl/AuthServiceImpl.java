@@ -26,12 +26,14 @@ import com.applyflow.identity_service.exceptions.ResourceAlreadyExistsException;
 import com.applyflow.identity_service.repositories.RefreshTokenRepository;
 import com.applyflow.identity_service.repositories.UserRepository;
 import com.applyflow.identity_service.services.AuthService;
+import com.applyflow.identity_service.services.JwtService;
 import com.applyflow.identity_service.services.OtpService;
 import com.applyflow.identity_service.services.UserService;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
-import lombok.AllArgsConstructor;
+import lombok.RequiredArgsConstructor;
 import org.modelmapper.ModelMapper;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -39,30 +41,31 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
-import java.util.UUID;
 
 @Service
-@AllArgsConstructor
+@RequiredArgsConstructor
 public class AuthServiceImpl implements AuthService {
-
-    private static final long REFRESH_TOKEN_VALIDITY_DAYS = 180L;
 
     private final AuthenticationManager authenticationManager;
     private final PasswordEncoder passwordEncoder;
     private final ModelMapper mapper;
 
-    private final JwtServiceImpl jwtService;
+    private final JwtService jwtService;
     private final UserService userService;
-    private final OtpServiceImpl otpService;
+    private final OtpService otpService;
 
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
+
+    @Value("${jwt.refresh-token.expiration-days}")
+    private long refreshTokenValidityDays;
 
     @Override
     public OtpSentResponseDTO requestSignupOtp(RegisterRequestDTO request) {
@@ -88,6 +91,7 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
+    @Transactional
     public RegisterResponseDTO verifySignupOtp(VerifySignupOtpRequestDTO request) {
         String normalizedEmail = normalizeEmail(request.getEmail());
 
@@ -101,11 +105,15 @@ public class AuthServiceImpl implements AuthService {
                 request.getOtp()
         );
 
+        LocalDateTime now = LocalDateTime.now();
+
         UserEntity user = new UserEntity();
         user.setFullName(verifiedOtp.getPendingFullName());
         user.setEmail(normalizedEmail);
         user.setPasswordHash(verifiedOtp.getPendingPasswordHash());
         user.setStatus(UserStatus.ACTIVE);
+        user.setEmailVerifiedAt(now);
+        user.setLastLoginAt(now);
 
         UserEntity saved = userRepository.save(user);
 
@@ -117,6 +125,7 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
+    @Transactional
     public LoginResponseDTO login(LoginRequestDTO request) {
         String normalizedEmail = normalizeEmail(request.getEmail());
 
@@ -130,6 +139,9 @@ public class AuthServiceImpl implements AuthService {
 
         validateUserIsActive(user);
 
+        user.setLastLoginAt(LocalDateTime.now());
+        userRepository.save(user);
+
         String accessToken = jwtService.generateAccessToken(user);
         String refreshToken = issueAndPersistRefreshToken(user);
 
@@ -137,27 +149,30 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
+    @Transactional(noRollbackFor = InvalidTokenException.class)
     public RefreshTokenResponseDTO refreshToken(RefreshTokenRequestDTO request) {
         String incomingToken = request.getRefreshToken();
-        Long userId = parseUserIdSafely(incomingToken);
+        Long userId = parseRefreshUserIdSafely(incomingToken);
         String tokenHash = hashValue(incomingToken);
 
         RefreshTokenEntity storedToken = refreshTokenRepository.findByTokenHash(tokenHash)
                 .orElseThrow(() -> new InvalidTokenException("Invalid refresh token."));
 
-        if (storedToken.getRevokedAt() != null) {
-            refreshTokenRepository.revokeAllActiveByUserId(userId, LocalDateTime.now());
+        LocalDateTime now = LocalDateTime.now();
+
+        if (storedToken.isRevoked()) {
+            refreshTokenRepository.revokeAllActiveByUserId(userId, now);
             throw new InvalidTokenException("Refresh token reuse detected. All sessions revoked.");
         }
 
-        if (storedToken.getExpiresAt().isBefore(LocalDateTime.now())) {
+        if (storedToken.isExpired()) {
             throw new InvalidTokenException("Refresh token has expired.");
         }
 
         UserEntity user = userService.getUserById(userId);
         validateUserIsActive(user);
 
-        storedToken.setRevokedAt(LocalDateTime.now());
+        storedToken.revoke(now);
         refreshTokenRepository.save(storedToken);
 
         String newAccessToken = jwtService.generateAccessToken(user);
@@ -167,9 +182,10 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
+    @Transactional
     public void logout(LogoutDTO request) {
         String incomingToken = request.getRefreshToken();
-        Long tokenUserId = parseUserIdSafely(incomingToken);
+        Long tokenUserId = parseRefreshUserIdSafely(incomingToken);
 
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication != null && authentication.getPrincipal() instanceof UserEntity currentUser) {
@@ -180,30 +196,15 @@ public class AuthServiceImpl implements AuthService {
 
         String tokenHash = hashValue(incomingToken);
         refreshTokenRepository.findByTokenHash(tokenHash).ifPresent(token -> {
-            if (token.getRevokedAt() == null) {
-                token.setRevokedAt(LocalDateTime.now());
+            if (!token.isRevoked()) {
+                token.revoke(LocalDateTime.now());
                 refreshTokenRepository.save(token);
             }
         });
     }
 
     @Override
-    public ForgetPasswordResponseDTO forgetPassword(ForgetPasswordRequestDTO request) {
-        String normalizedEmail = normalizeEmail(request.getEmail());
-        ForgetPasswordResponseDTO responseDTO = new ForgetPasswordResponseDTO();
-
-        userRepository.findByEmail(normalizedEmail).ifPresent(user -> {
-            if (user.getStatus() == UserStatus.ACTIVE) {
-                String passwordFingerprint = hashValue(user.getPasswordHash());
-                String resetToken = jwtService.generatePasswordResetToken(user, passwordFingerprint);
-                responseDTO.setResetToken(resetToken);
-            }
-        });
-
-        return responseDTO;
-    }
-
-    @Override
+    @Transactional
     public void resetPassword(ResetPasswordRequestDTO request) {
         Claims claims;
         try {
@@ -254,6 +255,7 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
+    @Transactional
     public ForgetPasswordResponseDTO verifyForgotPasswordOtp(VerifyForgotPasswordOtpRequestDTO request) {
         String normalizedEmail = normalizeEmail(request.getEmail());
 
@@ -291,15 +293,15 @@ public class AuthServiceImpl implements AuthService {
         RefreshTokenEntity entity = new RefreshTokenEntity();
         entity.setUser(user);
         entity.setTokenHash(hashValue(rawRefreshToken));
-        entity.setExpiresAt(LocalDateTime.now().plusDays(REFRESH_TOKEN_VALIDITY_DAYS));
+        entity.setExpiresAt(LocalDateTime.now().plusDays(refreshTokenValidityDays));
 
         refreshTokenRepository.save(entity);
         return rawRefreshToken;
     }
 
-    private Long parseUserIdSafely(String token) {
+    private Long parseRefreshUserIdSafely(String token) {
         try {
-            return jwtService.getUserIdFromToken(token);
+            return jwtService.getUserIdFromRefreshToken(token);
         } catch (JwtException | IllegalArgumentException ex) {
             throw new InvalidTokenException("Invalid or expired refresh token.");
         }
@@ -324,5 +326,4 @@ public class AuthServiceImpl implements AuthService {
             throw new IllegalStateException("SHA-256 algorithm not available", e);
         }
     }
-
 }

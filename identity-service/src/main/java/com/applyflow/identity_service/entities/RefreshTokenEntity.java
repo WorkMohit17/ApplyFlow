@@ -51,6 +51,9 @@ public class RefreshTokenEntity {
     @Column(name = "expires_at", nullable = false, updatable = false)
     private LocalDateTime expiresAt;
 
+    @Column(name = "revoked", nullable = false)
+    private boolean revoked = false;
+
     @Column(name = "revoked_at")
     private LocalDateTime revokedAt;
 
@@ -62,11 +65,16 @@ public class RefreshTokenEntity {
         createdAt = LocalDateTime.now();
     }
 
+    public void revoke(LocalDateTime now) {
+        this.revoked = true;
+        this.revokedAt = now;
+    }
+
     public boolean isExpired() {
         return LocalDateTime.now().isAfter(this.expiresAt);
     }
 
     public boolean isRevoked() {
-        return this.revokedAt != null;
+        return this.revoked || this.revokedAt != null;
     }
 }

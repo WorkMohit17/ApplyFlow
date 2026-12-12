@@ -86,14 +86,16 @@ public class JwtServiceImpl implements JwtService {
         return Long.valueOf(claims.getSubject());
     }
 
-    private Claims parseClaims(String token) {
-        return Jwts.parser()
-                .verifyWith(getSecretKey())
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
+    @Override
+    public Long getUserIdFromRefreshToken(String token) {
+        Claims claims = parseClaims(token);
+        if (!PURPOSE_REFRESH.equals(claims.get(TOKEN_PURPOSE_CLAIM, String.class))) {
+            throw new JwtException("Invalid token purpose for refresh token.");
+        }
+        return Long.valueOf(claims.getSubject());
     }
 
+    @Override
     public Claims parsePasswordResetToken(String token) {
         Claims claims = parseClaims(token);
         if (!PURPOSE_PASSWORD_RESET.equals(claims.get(TOKEN_PURPOSE_CLAIM, String.class))) {
@@ -102,4 +104,11 @@ public class JwtServiceImpl implements JwtService {
         return claims;
     }
 
+    private Claims parseClaims(String token) {
+        return Jwts.parser()
+                .verifyWith(getSecretKey())
+                .build()
+                .parseSignedClaims(token)
+                .getPayload();
+    }
 }

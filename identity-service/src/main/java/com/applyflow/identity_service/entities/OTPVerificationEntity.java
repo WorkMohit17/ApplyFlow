@@ -21,6 +21,9 @@ import java.time.LocalDateTime;
 @NoArgsConstructor
 @Table(
         name = "otp_verifications",
+        uniqueConstraints = {
+                @UniqueConstraint(name = "uk_otp_email_purpose", columnNames = {"email", "purpose"})
+        },
         indexes = {
                 @Index(name = "idx_otp_email_purpose_status", columnList = "email, purpose, status"),
                 @Index(name = "idx_otp_expires_at", columnList = "expires_at")
@@ -58,8 +61,11 @@ public class OTPVerificationEntity {
     @Column(name = "status", nullable = false, length = 20)
     private OTPStatus status = OTPStatus.PENDING;
 
+    @Column(name = "attempt_count", nullable = false)
+    private int attemptCount = 0;
+
     @NotNull
-    @Column(name = "expires_at", nullable = false, updatable = false)
+    @Column(name = "expires_at", nullable = false)
     private LocalDateTime expiresAt;
 
     @Column(name = "last_sent_at")
