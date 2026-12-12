@@ -15,6 +15,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.InvalidKeyException;
+import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
@@ -40,7 +41,7 @@ public class OtpServiceImpl implements OtpService {
 
     @Override
     @Transactional
-    public void generateAndSendOtp(String normalizedEmail, OTPPurpose purpose, String pendingPasswordHash) {
+    public void generateAndSendOtp(String normalizedEmail, OTPPurpose purpose, String pendingFullName, String pendingPasswordHash) {
         LocalDateTime now = LocalDateTime.now();
         OTPVerificationEntity entity = otpVerificationRepository
                 .findByEmailAndPurpose(normalizedEmail, purpose)
@@ -56,6 +57,11 @@ public class OtpServiceImpl implements OtpService {
 
         String rawOtp = generateSixDigitOtp();
         entity.setOtpHash(hmacHash(normalizedEmail, purpose, rawOtp));
+
+        if (purpose == OTPPurpose.REGISTRATION) {
+            entity.setPendingFullName(pendingFullName);
+            entity.setPendingPasswordHash(pendingPasswordHash);
+        }
 
         otpVerificationRepository.save(entity);
         emailService.sendOtpEmail(normalizedEmail, rawOtp, purpose);
@@ -76,6 +82,18 @@ public class OtpServiceImpl implements OtpService {
 
         if(entity.getExpiresAt().isBefore(now)){
             throw new BadRequestException("This OTP has already expired. Request a new OTP.");
+        }
+
+        String expectedHash = entity.getOtpHash();
+        String incomingHash = hmacHash(normalizedEmail, purpose, rawOtp.trim());
+
+        boolean matches = MessageDigest.isEqual(
+                expectedHash.getBytes(StandardCharsets.UTF_8),
+                incomingHash.getBytes(StandardCharsets.UTF_8)
+        );
+
+        if(!matches){
+            throw new BadRequestException("Invalid OTP hash. Request a new OTP.");
         }
 
         entity.setUsedAt(now);

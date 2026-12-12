@@ -7,6 +7,7 @@ public interface OtpService {
     void generateAndSendOtp(
             String normalizedEmail,
             OTPPurpose purpose,
+            String pendingFullName,
             String pendingPasswordHash
     );
 
