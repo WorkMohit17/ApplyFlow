@@ -16,6 +16,7 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 
@@ -61,6 +62,9 @@ public class UserEntity implements UserDetails {
     @Column(name = "status", nullable = false, length = 20)
     private UserStatus status = UserStatus.ACTIVE;
 
+    @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<RefreshTokenEntity> refreshTokens = new ArrayList<>();
+
     @Column(name = "email_verified_at", nullable = false, updatable = false)
     private LocalDateTime emailVerifiedAt;
 
@@ -97,5 +101,15 @@ public class UserEntity implements UserDetails {
     @Override
     public String getUsername() {
         return this.email;
+    }
+
+    public void addRefreshToken(RefreshTokenEntity token) {
+        refreshTokens.add(token);
+        token.setUser(this);
+    }
+
+    public void removeRefreshToken(RefreshTokenEntity token) {
+        refreshTokens.remove(token);
+        token.setUser(null);
     }
 }
