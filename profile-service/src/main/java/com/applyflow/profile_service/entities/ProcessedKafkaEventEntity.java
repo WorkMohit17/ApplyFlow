@@ -28,7 +28,7 @@ public class ProcessedKafkaEventEntity {
     @Id
     @NotNull
     @Column(name = "event_id", nullable = false, updatable = false)
-    private Long eventId;
+    private String eventId;
 
     @NotBlank
     @Size(max = 150)
