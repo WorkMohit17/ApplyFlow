@@ -28,14 +28,22 @@ spring:
                   - OPTIONS
                 allowedHeaders:
                   - "*"
+                exposedHeaders:
+                  - Content-Disposition
                 allowCredentials: true
                 maxAge: 3600
           routes:
             # 1. Identity Service (8081)
             - id: identity-service
-              uri: ${IDENTITY_SERVICE_URL:http://localhost:8081}
+              uri: ${IDENTITY_SERVICE_URL}
               predicates:
                 - Path=/api/v1/auth/**,/api/v1/users/**
+
+            # 2. Profile Service (8082)
+            - id: profile-service
+              uri: ${PROFILE_SERVICE_URL}
+              predicates:
+                - Path=/api/v1/profiles/**,/api/v1/resumes/**
 
 jwt:
   secret:
