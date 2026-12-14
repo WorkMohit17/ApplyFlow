@@ -25,6 +25,9 @@ public class QuotaReservationClientImpl implements QuotaReservationClient {
 
     private final RestClient restClient;
 
+    @Value("${billing.service.enabled}")
+    private boolean billingEnabled;
+
     public QuotaReservationClientImpl(
             RestClient.Builder restClientBuilder,
             @Value("${app.services.billing.base-url}") String billingBaseUrl
@@ -36,6 +39,12 @@ public class QuotaReservationClientImpl implements QuotaReservationClient {
 
     @Override
     public void reserveExtractionCredit(Long userId, Long resumeId, String quotaReservationKey) {
+
+        if (!billingEnabled) {
+            log.info("Skipping billing-service quota call (billing.service.enabled=false) for userId={}", userId);
+            return;
+        }
+
         QuotaActionRequest payload = new QuotaActionRequest(
                 userId,
                 resumeId,
@@ -75,6 +84,12 @@ public class QuotaReservationClientImpl implements QuotaReservationClient {
 
     @Override
     public void releaseExtractionCredit(Long userId, Long resumeId, String quotaReservationKey) {
+
+        if (!billingEnabled) {
+            log.info("Skipping billing-service quota call (billing.service.enabled=false) for userId={}", userId);
+            return;
+        }
+
         QuotaActionRequest payload = new QuotaActionRequest(
                 userId,
                 resumeId,
