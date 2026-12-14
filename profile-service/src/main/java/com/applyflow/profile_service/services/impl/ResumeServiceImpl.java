@@ -70,9 +70,8 @@ public class ResumeServiceImpl implements ResumeService {
         ResumeFileType fileType = resolveFileType(originalFileName, file.getContentType());
         String sha256 = computeSha256(fileBytes);
 
-        // Return existing non-failed resume if identical SHA-256 was already uploaded by this user
         Optional<ResumeEntity> existingDuplicate = resumeRepository
-                .findFirstByUserIdAndSha254AndParsingStatusNotOrderByCreatedAtDesc(
+                .findFirstByUserIdAndSha256AndParsingStatusNotOrderByCreatedAtDesc(
                         userId,
                         sha256,
                         ParsingStatus.FAILED
@@ -80,7 +79,7 @@ public class ResumeServiceImpl implements ResumeService {
 
         if (existingDuplicate.isPresent()) {
             ResumeEntity duplicate = existingDuplicate.get();
-            log.info("Deduplicated resume upload for userId={}, existingResumeId={}, sha256={}",
+            log.info("Duplicate resume detected for userId={}, existingResumeId={}, sha256={}",
                     userId, duplicate.getId(), sha256);
             return resumeMapper.toUploadResponse(duplicate, true);
         }
@@ -97,7 +96,7 @@ public class ResumeServiceImpl implements ResumeService {
             resume.setStorageKey(storageKey);
             resume.setFileType(fileType);
             resume.setFileSize((long) fileBytes.length);
-            resume.setSha254(sha256);
+            resume.setSha256(sha256);
             resume.setParsingStatus(ParsingStatus.PENDING);
             resume.setQuotaReservationStatus(QUOTA_STATUS_PENDING);
             resume.setAttemptCount(1);

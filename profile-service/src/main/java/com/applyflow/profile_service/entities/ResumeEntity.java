@@ -61,7 +61,7 @@ public class ResumeEntity {
     @NotBlank
     @Size(max = 64)
     @Column(name = "sha256", nullable = false, length = 64)
-    private String sha254;
+    private String sha256;
 
     @NotNull
     @Enumerated(EnumType.STRING)

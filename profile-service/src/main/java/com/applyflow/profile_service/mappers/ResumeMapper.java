@@ -26,7 +26,7 @@ public class ResumeMapper {
                 .fileName(resume.getFileName())
                 .fileType(resume.getFileType())
                 .fileSize(resume.getFileSize())
-                .sha256(resume.getSha254())
+                .sha256(resume.getSha256())
                 .parsingStatus(resume.getParsingStatus())
                 .quotaReservationStatus(resume.getQuotaReservationStatus())
                 .deduplicated(deduplicated)
@@ -87,7 +87,7 @@ public class ResumeMapper {
                 .resumeId(resume.getId())
                 .storageKey(resume.getStorageKey())
                 .fileType(resume.getFileType())
-                .sha256(resume.getSha254())
+                .sha256(resume.getSha256())
                 .quotaReservationKey(quotaReservationKey)
                 .attemptNumber(resume.getAttemptCount())
                 .build();

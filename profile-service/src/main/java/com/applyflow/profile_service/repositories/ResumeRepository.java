@@ -12,9 +12,10 @@ public interface ResumeRepository extends JpaRepository<ResumeEntity, Long> {
 
     Optional<ResumeEntity> findByIdAndUserId(Long id, Long userId);
 
-    Optional<ResumeEntity> findFirstByUserIdAndSha254AndParsingStatusNotOrderByCreatedAtDesc(
+    @EntityGraph(attributePaths = "profile")
+    Optional<ResumeEntity> findFirstByUserIdAndSha256AndParsingStatusNotOrderByCreatedAtDesc(
             Long userId,
-            String sha254,
+            String sha256,
             ParsingStatus excludedStatus
     );
 
