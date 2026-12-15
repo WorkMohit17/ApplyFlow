@@ -1,0 +1,26 @@
+package com.applyflow.job_service.repositories;
+
+import com.applyflow.job_service.entities.SavedJobEntity;
+import com.applyflow.job_service.enums.WorkMode;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+import java.util.Optional;
+
+@Repository
+public interface SavedJobRepository extends JpaRepository<SavedJobEntity, Long> {
+
+    Optional<SavedJobEntity> findByUserIdAndJobPostingId(Long userId, Long jobPostingId);
+
+    @EntityGraph(attributePaths = {"jobPosting", "jobPosting.company"})
+    Optional<SavedJobEntity> findByIdAndUserId(Long id, Long userId);
+
+    @EntityGraph(attributePaths = {"jobPosting", "jobPosting.company"})
+    Page<SavedJobEntity> findByUserId(Long userId, Pageable pageable);
+
+    @EntityGraph(attributePaths = {"jobPosting", "jobPosting.company"})
+    Page<SavedJobEntity> findByUserIdAndJobPosting_WorkMode(Long userId, WorkMode workMode, Pageable pageable);
+}
