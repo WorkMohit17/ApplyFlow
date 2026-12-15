@@ -31,7 +31,7 @@ import java.util.Optional;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class JobCaptureService implements com.applyflow.job_service.services.JobCaptureService {
+public class JobCaptureServiceImpl implements com.applyflow.job_service.services.JobCaptureService {
 
     private static final String FEATURE_JOB_EXTRACTION = "JOB_EXTRACTION";
 
