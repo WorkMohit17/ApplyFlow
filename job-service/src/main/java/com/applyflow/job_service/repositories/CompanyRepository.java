@@ -9,7 +9,7 @@ import java.util.Optional;
 @Repository
 public interface CompanyRepository extends JpaRepository<CompanyEntity, Long> {
 
-    Optional<CompanyEntity> findByNormalizedName(String normalizedName);
+    Optional<CompanyEntity> findFirstByNameIgnoreCase(String name);
 
     Optional<CompanyEntity> findFirstByDomainIgnoreCase(String domain);
 }

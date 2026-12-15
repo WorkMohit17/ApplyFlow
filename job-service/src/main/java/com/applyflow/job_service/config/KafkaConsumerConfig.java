@@ -2,6 +2,7 @@ package com.applyflow.job_service.config;
 
 import com.applyflow.job_service.dtos.events.envelopes.JobComparisonCompletedEnvelope;
 import com.applyflow.job_service.dtos.events.envelopes.JobComparisonFailedEnvelope;
+import com.applyflow.job_service.dtos.events.envelopes.JobComparisonRequestedEnvelope;
 import com.applyflow.job_service.dtos.events.envelopes.JobExtractionCompletedEnvelope;
 import com.applyflow.job_service.dtos.events.envelopes.JobExtractionFailedEnvelope;
 import com.applyflow.job_service.dtos.events.envelopes.JobExtractionStartedEnvelope;
@@ -120,6 +121,18 @@ public class KafkaConsumerConfig {
             DefaultErrorHandler kafkaErrorHandler
     ) {
         return buildListenerFactory(jobExtractionFailedConsumerFactory(), kafkaErrorHandler);
+    }
+
+    @Bean
+    public ConsumerFactory<String, JobComparisonRequestedEnvelope> jobComparisonRequestedConsumerFactory() {
+        return buildJsonConsumerFactory(JobComparisonRequestedEnvelope.class);
+    }
+
+    @Bean
+    public ConcurrentKafkaListenerContainerFactory<String, JobComparisonRequestedEnvelope> jobComparisonRequestedKafkaListenerContainerFactory(
+            DefaultErrorHandler kafkaErrorHandler
+    ) {
+        return buildListenerFactory(jobComparisonRequestedConsumerFactory(), kafkaErrorHandler);
     }
 
     @Bean

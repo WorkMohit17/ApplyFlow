@@ -17,9 +17,13 @@ public interface JobApplicationRepository extends JpaRepository<JobApplicationEn
 
     boolean existsByUserIdAndSavedJobId(Long userId, Long savedJobId);
 
+    boolean existsByUserIdAndJobPostingId(Long userId, Long jobPostingId);
+
     Optional<JobApplicationEntity> findByUserIdAndSavedJobId(Long userId, Long savedJobId);
 
-    @EntityGraph(attributePaths = {"savedJob", "jobPosting", "jobPosting.company", "history"})
+    Optional<JobApplicationEntity> findByUserIdAndJobPostingId(Long userId, Long jobPostingId);
+
+    @EntityGraph(attributePaths = {"savedJob", "jobPosting", "jobPosting.company"})
     Optional<JobApplicationEntity> findWithDetailsByIdAndUserId(Long id, Long userId);
 
     @EntityGraph(attributePaths = {"savedJob", "jobPosting", "jobPosting.company"})

@@ -10,4 +10,6 @@ import java.util.Optional;
 public interface SkillRepository extends JpaRepository<SkillEntity, Long> {
 
     Optional<SkillEntity> findBySlug(String slug);
+
+    Optional<SkillEntity> findFirstByNameIgnoreCase(String name);
 }

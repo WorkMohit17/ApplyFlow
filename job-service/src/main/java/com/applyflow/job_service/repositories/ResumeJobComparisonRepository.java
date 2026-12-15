@@ -1,6 +1,8 @@
 package com.applyflow.job_service.repositories;
 
 import com.applyflow.job_service.entities.ResumeJobComparisonEntity;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
@@ -16,4 +18,6 @@ public interface ResumeJobComparisonRepository extends JpaRepository<ResumeJobCo
     );
 
     Optional<ResumeJobComparisonEntity> findByIdAndUserId(Long id, Long userId);
+
+    Page<ResumeJobComparisonEntity> findByUserIdOrderByCreatedAtDesc(Long userId, Pageable pageable);
 }

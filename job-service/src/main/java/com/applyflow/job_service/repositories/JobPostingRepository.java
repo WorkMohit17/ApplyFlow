@@ -19,7 +19,7 @@ public interface JobPostingRepository extends JpaRepository<JobPostingEntity, Lo
             SELECT DISTINCT jp
             FROM JobPostingEntity jp
             LEFT JOIN FETCH jp.company
-            LEFT JOIN FETCH jp.skills jps
+            LEFT JOIN FETCH jp.jobPostingSkills jps
             LEFT JOIN FETCH jps.skill
             WHERE jp.id = :jobPostingId
             """)
