@@ -4,26 +4,33 @@ import com.applyflow.job_service.billing.BillingServiceClient;
 import com.applyflow.job_service.dtos.events.JobComparisonCompletedEventDTO;
 import com.applyflow.job_service.dtos.events.JobComparisonFailedEventDTO;
 import com.applyflow.job_service.dtos.events.JobComparisonRequestedEventDTO;
+import com.applyflow.job_service.dtos.events.dependents.ComparisonJobSnapshotDTO;
+import com.applyflow.job_service.dtos.events.dependents.ExtractedJobSkillDTO;
 import com.applyflow.job_service.dtos.events.envelopes.JobComparisonCompletedEnvelope;
 import com.applyflow.job_service.dtos.events.envelopes.JobComparisonFailedEnvelope;
 import com.applyflow.job_service.dtos.events.envelopes.JobComparisonRequestedEnvelope;
+import com.applyflow.job_service.dtos.request.JobComparisonRequest;
+import com.applyflow.job_service.dtos.response.JobComparisonResponse;
+import com.applyflow.job_service.dtos.response.PagedResponse;
 import com.applyflow.job_service.entities.JobPostingEntity;
 import com.applyflow.job_service.entities.ResumeJobComparisonEntity;
 import com.applyflow.job_service.enums.ComparisonStatus;
+import com.applyflow.job_service.exceptions.QuotaExceededException;
 import com.applyflow.job_service.exceptions.ResourceNotFoundException;
+import com.applyflow.job_service.kafka.producer.JobEventPublisher;
+import com.applyflow.job_service.mappers.JobQueryMapper;
 import com.applyflow.job_service.repositories.JobPostingRepository;
 import com.applyflow.job_service.repositories.ResumeJobComparisonRepository;
 import com.applyflow.job_service.services.JobComparisonService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.*;
 
 @Slf4j
 @Service
@@ -36,6 +43,168 @@ public class JobComparisonServiceImpl implements JobComparisonService {
 
     @Value("${billing-service-enabled}")
     private boolean billingServiceEnabled;
+
+    private static final String FEATURE_JOB_COMPARISON = "JOB_COMPARISON";
+
+    private final JobQueryMapper jobQueryMapper;
+    private final JobEventPublisher jobEventPublisher;
+    private final TransactionTemplate transactionTemplate;
+
+    @Override
+    public JobComparisonResponse requestComparison(Long userId, JobComparisonRequest request) {
+        if (userId == null || userId <= 0) {
+            throw new IllegalArgumentException("Valid authenticated userId is required");
+        }
+        if (request == null || request.jobPostingId() == null || request.profileId() == null || request.resumeId() == null) {
+            throw new IllegalArgumentException("jobPostingId, profileId, and resumeId are required");
+        }
+
+        Optional<ResumeJobComparisonEntity> existingOpt = comparisonRepository
+                .findByUserIdAndResumeIdAndJobPostingId(userId, request.resumeId(), request.jobPostingId());
+
+        if (existingOpt.isPresent()) {
+            ResumeJobComparisonEntity existing = existingOpt.get();
+            if (existing.getStatus() == ComparisonStatus.COMPLETED
+                    || existing.getStatus() == ComparisonStatus.PENDING
+                    || existing.getStatus() == ComparisonStatus.PROCESSING) {
+                return jobQueryMapper.toComparisonResponse(existing);
+            }
+        }
+
+        JobPostingEntity jobPosting = jobPostingRepository.findByIdWithDetails(request.jobPostingId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Job posting not found with id: " + request.jobPostingId()
+                ));
+
+        long nextAttempt = existingOpt.map(c -> c.getAttemptCount() + 1).orElse(1L);
+        String quotaKey = FEATURE_JOB_COMPARISON + ":" + userId + ":" + request.resumeId()
+                + ":" + request.jobPostingId() + ":attempt-" + nextAttempt;
+
+        if (billingServiceEnabled) {
+            BillingServiceClient.QuotaReservationResult quotaResult = billingServiceClient.consumeOrReserveQuota(
+                    userId,
+                    FEATURE_JOB_COMPARISON,
+                    quotaKey,
+                    request.resumeId() + ":" + request.jobPostingId(),
+                    true
+            );
+            if (!quotaResult.allowed()) {
+                throw new QuotaExceededException(
+                        quotaResult.message() != null
+                                ? quotaResult.message()
+                                : "Insufficient comparison quota or credits"
+                );
+            }
+        }
+
+        record ComparisonTxResult(
+                JobComparisonRequestedEventDTO event,
+                JobComparisonResponse response
+        ) {
+        }
+
+        try {
+            ComparisonTxResult txResult = transactionTemplate.execute(status -> {
+                ResumeJobComparisonEntity entity = existingOpt.orElseGet(ResumeJobComparisonEntity::new);
+                entity.setUserId(userId);
+                entity.setProfileId(request.profileId());
+                entity.setResumeId(request.resumeId());
+                entity.setJobPosting(jobPosting);
+                entity.setStatus(ComparisonStatus.PENDING);
+                entity.setQuotaReservationKey(quotaKey);
+                entity.setAttemptCount(nextAttempt);
+                entity.setErrorMessage(null);
+
+                ResumeJobComparisonEntity saved = comparisonRepository.save(entity);
+
+                JobComparisonRequestedEventDTO event = JobComparisonRequestedEventDTO.builder()
+                        .userId(userId)
+                        .comparisonId(saved.getId())
+                        .profileId(saved.getProfileId())
+                        .resumeId(saved.getResumeId())
+                        .jobPostingId(jobPosting.getId())
+                        .quotaReservationKey(quotaKey)
+                        .attemptNumber(nextAttempt)
+                        .jobPosting(buildJobSnapshot(jobPosting))
+                        .build();
+
+                return new ComparisonTxResult(event, jobQueryMapper.toComparisonResponse(saved));
+            });
+
+            if (txResult == null) {
+                throw new IllegalStateException("Failed to persist resume-job comparison request");
+            }
+
+            jobEventPublisher.publishJobComparisonRequested(txResult.event());
+            return txResult.response();
+        } catch (Exception ex) {
+            if (billingServiceEnabled) {
+                billingServiceClient.releaseOrRefundQuotaSilently(userId, quotaKey);
+            }
+            throw ex;
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public JobComparisonResponse getComparisonById(Long userId, Long comparisonId) {
+        if (userId == null || userId <= 0) {
+            throw new IllegalArgumentException("Valid authenticated userId is required");
+        }
+        ResumeJobComparisonEntity comparison = comparisonRepository.findByIdAndUserId(comparisonId, userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Comparison not found with id: " + comparisonId));
+        return jobQueryMapper.toComparisonResponse(comparison);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public JobComparisonResponse getComparisonByResumeAndJob(Long userId, Long resumeId, Long jobPostingId) {
+        if (userId == null || userId <= 0) {
+            throw new IllegalArgumentException("Valid authenticated userId is required");
+        }
+        ResumeJobComparisonEntity comparison = comparisonRepository
+                .findByUserIdAndResumeIdAndJobPostingId(userId, resumeId, jobPostingId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Comparison not found for resumeId=" + resumeId + " and jobPostingId=" + jobPostingId
+                ));
+        return jobQueryMapper.toComparisonResponse(comparison);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PagedResponse<JobComparisonResponse> getUserComparisons(Long userId, Pageable pageable) {
+        if (userId == null || userId <= 0) {
+            throw new IllegalArgumentException("Valid authenticated userId is required");
+        }
+        return jobQueryMapper.toPagedComparisonResponse(
+                comparisonRepository.findByUserIdOrderByCreatedAtDesc(userId, pageable)
+        );
+    }
+
+    private ComparisonJobSnapshotDTO buildJobSnapshot(JobPostingEntity jobPosting) {
+        List<ExtractedJobSkillDTO> skillSnapshots = jobPosting.getJobPostingSkills() == null
+                ? List.of()
+                : jobPosting.getJobPostingSkills().stream()
+                .filter(jps -> jps.getSkill() != null)
+                .map(jps -> ExtractedJobSkillDTO.builder()
+                        .name(jps.getSkill().getName())
+                        .slug(jps.getSkill().getSlug())
+                        .skillType(jps.getSkillType())
+                        .skillImportance(jps.getSkillImportance())
+                        .build())
+                .toList();
+
+        return ComparisonJobSnapshotDTO.builder()
+                .title(jobPosting.getTitle())
+                .companyName(jobPosting.getCompany() != null ? jobPosting.getCompany().getName() : null)
+                .workMode(jobPosting.getWorkMode())
+                .employmentType(jobPosting.getEmploymentType())
+                .experienceMin(jobPosting.getExperienceMin())
+                .experienceMax(jobPosting.getExperienceMax())
+                .description(jobPosting.getDescription())
+                .skills(skillSnapshots)
+                .build();
+    }
 
     @Override
     @Transactional
