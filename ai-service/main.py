@@ -2,12 +2,14 @@ import logging
 import signal
 
 from config import minio_storage, settings
+from job_extraction import PROMPT_VERSION as JOB_EXTRACTION_PROMPT_VERSION
+from job_extraction import run_job_extraction
 from messaging.consumer import KafkaEventListener
 from messaging.producer import AIEventProducer
-from profile_extraction import PROMPT_VERSION, run_profile_extraction
+from profile_extraction import PROMPT_VERSION as PROFILE_EXTRACTION_PROMPT_VERSION
+from profile_extraction import run_profile_extraction
 from schemas import (
     AiUsageDTO,
-    ExtractedJobPostingDTO,
     ExtractionUsageDTO,
     JobComparisonCompletedEventDTO,
     JobComparisonFailedEventDTO,
@@ -36,7 +38,6 @@ def build_listener() -> KafkaEventListener:
         data = envelope.data
         attempt_number = data.attemptNumber or 1
 
-        # 1. Always emit `started` and flush before invoking LangGraph
         producer.publish_resume_started(
             ResumeExtractionStartedEventDTO(
                 userId=data.userId,
@@ -51,7 +52,6 @@ def build_listener() -> KafkaEventListener:
         producer.flush(timeout=5.0)
 
         try:
-            # 2. Execute LangGraph profile extraction workflow
             result = run_profile_extraction(
                 request=data,
                 correlation_id=envelope.correlationId,
@@ -82,7 +82,6 @@ def build_listener() -> KafkaEventListener:
                 latencyMs=result.get("latency_ms", 0),
             )
 
-            # 3. Emit `completed` with structured profile + token usage
             producer.publish_resume_completed(
                 ResumeExtractionCompletedEventDTO(
                     userId=data.userId,
@@ -90,7 +89,7 @@ def build_listener() -> KafkaEventListener:
                     quotaReservationKey=data.quotaReservationKey,
                     provider="OPENAI",
                     modelName=result.get("model_name", settings.OPENAI_MODEL),
-                    promptVersion=result.get("prompt_version", PROMPT_VERSION),
+                    promptVersion=result.get("prompt_version", PROFILE_EXTRACTION_PROMPT_VERSION),
                     confidenceScore=result.get("confidence_score", 0.0),
                     contentHash=result.get("content_hash"),
                     extractedProfile=extracted_profile,
@@ -119,29 +118,57 @@ def build_listener() -> KafkaEventListener:
 
     def handle_job_extraction_requested(envelope: JobExtractionRequestedEnvelope) -> None:
         data = envelope.data
+        attempt_number = data.attemptNumber or 1
+
+        # 1. Always emit `started` and flush before invoking LangGraph
         producer.publish_job_extraction_started(
             JobExtractionStartedEventDTO(
                 userId=data.userId,
                 captureId=data.captureId,
                 jobPostingId=data.jobPostingId,
                 quotaReservationKey=data.quotaReservationKey,
-                attemptNumber=data.attemptNumber,
+                attemptNumber=attempt_number,
                 provider="OPENAI",
                 modelName=settings.OPENAI_MODEL,
             ),
             correlation_id=envelope.correlationId,
         )
         producer.flush(timeout=5.0)
+
         try:
-            # TODO: wire job_extraction LangGraph here
-            extracted_job = ExtractedJobPostingDTO(sourceDomain=data.sourceDomain)
-            usage = AiUsageDTO(
-                promptTokens=0,
-                completionTokens=0,
-                totalTokens=0,
-                latencyMs=0,
+            # 2. Execute LangGraph job extraction workflow
+            result = run_job_extraction(
+                request=data,
+                correlation_id=envelope.correlationId,
             )
 
+            extracted_job = result.get("extracted_job")
+            error_code = result.get("error_code")
+
+            if error_code or extracted_job is None:
+                producer.publish_job_extraction_failed(
+                    JobExtractionFailedEventDTO(
+                        userId=data.userId,
+                        captureId=data.captureId,
+                        jobPostingId=data.jobPostingId,
+                        quotaReservationKey=data.quotaReservationKey,
+                        errorCode=error_code or "JOB_EXTRACTION_ERROR",
+                        errorMessage=result.get("error_message") or "Job extraction failed.",
+                        retryable=bool(result.get("retryable", False)),
+                        attemptNumber=attempt_number,
+                    ),
+                    correlation_id=envelope.correlationId,
+                )
+                return
+
+            usage = AiUsageDTO(
+                promptTokens=result.get("prompt_tokens", 0),
+                completionTokens=result.get("completion_tokens", 0),
+                totalTokens=result.get("total_tokens", 0),
+                latencyMs=result.get("latency_ms", 0),
+            )
+
+            # 3. Emit `completed` with structured job metadata, skills, raw JSON & token usage
             producer.publish_job_extraction_completed(
                 JobExtractionCompletedEventDTO(
                     userId=data.userId,
@@ -149,19 +176,21 @@ def build_listener() -> KafkaEventListener:
                     jobPostingId=data.jobPostingId,
                     quotaReservationKey=data.quotaReservationKey,
                     provider="OPENAI",
-                    modelName=settings.OPENAI_MODEL,
-                    promptVersion="job-extract-v1.0",
-                    contentHash=data.rawTextHash,
+                    modelName=result.get("model_name", settings.OPENAI_MODEL),
+                    promptVersion=result.get("prompt_version", JOB_EXTRACTION_PROMPT_VERSION),
+                    confidenceScore=result.get("confidence_score", 0.0),
+                    contentHash=result.get("content_hash") or data.rawTextHash,
                     extractedJob=extracted_job,
-                    rawExtractedJson=extracted_job.model_dump(mode="json", exclude_none=True),
+                    rawExtractedJson=result.get("raw_extracted_json"),
                     usage=usage,
                 ),
                 correlation_id=envelope.correlationId,
             )
         except Exception as exc:
             logger.exception(
-                "Job extraction failed for jobPostingId=%s",
+                "Unhandled exception during job extraction jobPostingId=%s captureId=%s",
                 data.jobPostingId,
+                data.captureId,
             )
             producer.publish_job_extraction_failed(
                 JobExtractionFailedEventDTO(
@@ -172,7 +201,7 @@ def build_listener() -> KafkaEventListener:
                     errorCode="JOB_EXTRACTION_ERROR",
                     errorMessage=str(exc),
                     retryable=False,
-                    attemptNumber=data.attemptNumber,
+                    attemptNumber=attempt_number,
                 ),
                 correlation_id=envelope.correlationId,
             )
