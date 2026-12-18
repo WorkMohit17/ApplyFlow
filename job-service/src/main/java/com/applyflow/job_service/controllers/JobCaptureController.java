@@ -41,6 +41,14 @@ public class JobCaptureController {
         return ResponseEntity.status(status).body(response);
     }
 
+    @GetMapping("/{jobCaptureId}/status")
+    public ResponseEntity<JobExtractionStatusResponse> getCaptureStatus(
+            @RequestHeader(USER_ID_HEADER) Long userId,
+            @PathVariable Long jobCaptureId
+    ) {
+        return ResponseEntity.ok(jobCaptureService.getCaptureStatus(userId, jobCaptureId));
+    }
+
     @PostMapping("/job-postings/{jobPostingId}/extract")
     public ResponseEntity<JobExtractionStatusResponse> triggerManualExtraction(
             @RequestHeader(USER_ID_HEADER) Long userId,

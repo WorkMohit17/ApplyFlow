@@ -7,7 +7,6 @@ import com.applyflow.job_service.dtos.response.JobExtractionStatusResponse;
 public interface JobCaptureService {
 
     JobCaptureResponse captureJob(JobCaptureRequest request, Long authenticatedUserId, String idempotencyKey);
+    JobExtractionStatusResponse getCaptureStatus(Long authenticatedUserId, Long jobCaptureId);
     JobExtractionStatusResponse triggerManualExtraction(Long authenticatedUserId, Long jobPostingId);
-    boolean isExtensionTriggered(JobCaptureRequest request);
-    void compensateFailedNewCapture(Long savedJobId, Long jobCaptureId, Long jobPostingId);
 }
