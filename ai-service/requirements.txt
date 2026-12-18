@@ -6,7 +6,7 @@ langgraph
 langchain-core
 langchain-openai
 openai
-
+docx
 pymupdf
 pymupdf4llm
 python-docx
