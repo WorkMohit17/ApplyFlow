@@ -25,6 +25,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Optional;
 
@@ -38,6 +39,7 @@ public class JobQueryServiceImpl implements JobQueryService {
     private final SavedJobRepository savedJobRepository;
     private final JobQueryMapper jobQueryMapper;
     private final JobCaptureMapper jobCaptureMapper;
+    private final TransactionTemplate transactionTemplate;
 
     @Override
     @Transactional(readOnly = true)
@@ -47,6 +49,8 @@ public class JobQueryServiceImpl implements JobQueryService {
 
         JobPostingEntity posting = jobPostingRepository.findByIdWithDetails(jobPostingId)
                 .orElseThrow(() -> new ResourceNotFoundException("Job posting not found with id: " + jobPostingId));
+
+        ensureUserHasAccess(userId, jobPostingId);
 
         return jobQueryMapper.toDetailResponse(posting);
     }
@@ -60,11 +64,12 @@ public class JobQueryServiceImpl implements JobQueryService {
         JobPostingEntity posting = jobPostingRepository.findById(jobPostingId)
                 .orElseThrow(() -> new ResourceNotFoundException("Job posting not found with id: " + jobPostingId));
 
+        ensureUserHasAccess(userId, jobPostingId);
+
         return jobQueryMapper.toExtractionStatusResponse(posting);
     }
 
     @Override
-    @Transactional
     public SavedJobSummaryResponse saveJob(Long userId, SaveJobRequest request) {
         validateUserId(userId);
         if (request == null || request.jobPostingId() == null || request.jobPostingId() <= 0) {
@@ -73,33 +78,46 @@ public class JobQueryServiceImpl implements JobQueryService {
 
         Long jobPostingId = request.jobPostingId();
 
-        // Idempotent check: return existing saved job if user already bookmarked this posting
-        Optional<SavedJobEntity> existingOpt = savedJobRepository.findByUserIdAndJobPostingId(userId, jobPostingId);
-        if (existingOpt.isPresent()) {
-            return jobQueryMapper.toSavedJobSummaryResponse(existingOpt.get());
-        }
-
-        JobPostingEntity posting = jobPostingRepository.findById(jobPostingId)
-                .orElseThrow(() -> new ResourceNotFoundException("Job posting not found with id: " + jobPostingId));
-
-        Long resolvedCaptureId = resolveCaptureId(request.captureId(), jobPostingId);
-
-        SavedJobEntity savedJob = jobCaptureMapper.toSavedJobEntity(
-                userId,
-                posting,
-                resolvedCaptureId,
-                SavedJobStatus.SAVED
-        );
-
         try {
-            SavedJobEntity persisted = savedJobRepository.save(savedJob);
-            log.info("Saved job posting [userId={}, jobPostingId={}, savedJobId={}]",
-                    userId, jobPostingId, persisted.getId());
-            return jobQueryMapper.toSavedJobSummaryResponse(persisted);
+            SavedJobSummaryResponse response = transactionTemplate.execute(status -> {
+                // Idempotent check: return existing saved job if user already bookmarked this posting
+                Optional<SavedJobEntity> existingOpt = savedJobRepository
+                        .findByUserIdAndJobPostingId(userId, jobPostingId);
+                if (existingOpt.isPresent()) {
+                    return jobQueryMapper.toSavedJobSummaryResponse(existingOpt.get());
+                }
+
+                JobPostingEntity posting = jobPostingRepository.findById(jobPostingId)
+                        .orElseThrow(() -> new ResourceNotFoundException(
+                                "Job posting not found with id: " + jobPostingId
+                        ));
+
+                Long resolvedCaptureId = resolveCaptureId(request.captureId(), jobPostingId);
+
+                SavedJobEntity savedJob = jobCaptureMapper.toSavedJobEntity(
+                        userId,
+                        posting,
+                        resolvedCaptureId,
+                        SavedJobStatus.SAVED
+                );
+
+                SavedJobEntity persisted = savedJobRepository.saveAndFlush(savedJob);
+                log.info("Saved job posting [userId={}, jobPostingId={}, savedJobId={}]",
+                        userId, jobPostingId, persisted.getId());
+                return jobQueryMapper.toSavedJobSummaryResponse(persisted);
+            });
+
+            if (response == null) {
+                throw new IllegalStateException("Failed to save job posting with id: " + jobPostingId);
+            }
+            return response;
         } catch (DataIntegrityViolationException ex) {
-            return savedJobRepository.findByUserIdAndJobPostingId(userId, jobPostingId)
-                    .map(jobQueryMapper::toSavedJobSummaryResponse)
-                    .orElseThrow(() -> ex);
+            // Fresh transaction so rollback-only state doesn't break the fallback lookup
+            return transactionTemplate.execute(status ->
+                    savedJobRepository.findByUserIdAndJobPostingId(userId, jobPostingId)
+                            .map(jobQueryMapper::toSavedJobSummaryResponse)
+                            .orElseThrow(() -> ex)
+            );
         }
     }
 
@@ -178,11 +196,24 @@ public class JobQueryServiceImpl implements JobQueryService {
         log.info("Removed saved job [userId={}, savedJobId={}]", userId, savedJobId);
     }
 
+    private void ensureUserHasAccess(Long userId, Long jobPostingId) {
+        boolean hasAccess = savedJobRepository.findByUserIdAndJobPostingId(userId, jobPostingId).isPresent()
+                || jobCaptureRepository.findFirstByJobPostingIdOrderByCapturedAtDesc(jobPostingId)
+                .map(c -> userId.equals(c.getUserId()))
+                .orElse(false);
+
+        if (!hasAccess) {
+            throw new ResourceNotFoundException("Job posting not found with id: " + jobPostingId);
+        }
+    }
+
     private Long resolveCaptureId(Long requestedCaptureId, Long jobPostingId) {
         if (requestedCaptureId != null) {
             JobCaptureEntity capture = jobCaptureRepository.findById(requestedCaptureId)
-                    .orElseThrow(() -> new ResourceNotFoundException("Job capture not found with id: " + requestedCaptureId));
-            if (capture.getJobPosting() != null && !capture.getJobPosting().getId().equals(jobPostingId)) {
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Job capture not found with id: " + requestedCaptureId
+                    ));
+            if (capture.getJobPosting() == null || !capture.getJobPosting().getId().equals(jobPostingId)) {
                 throw new IllegalArgumentException(
                         "Capture " + requestedCaptureId + " does not belong to jobPostingId " + jobPostingId
                 );
