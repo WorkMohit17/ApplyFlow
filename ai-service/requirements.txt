@@ -2,4 +2,11 @@ confluent-kafka
 minio
 pydantic
 pydantic-settings
+langgraph
+langchain-core
+langchain-openai
+openai
 
+pymupdf
+pymupdf4llm
+python-docx
