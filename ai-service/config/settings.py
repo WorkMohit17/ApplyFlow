@@ -38,6 +38,10 @@ class Settings(BaseSettings):
         ENV_VARS.get("PROFILE_EXTRACTION_MAX_LLM_RETRIES", "2")
     )
 
+    # Job Extraction
+    JOB_EXTRACTION_MAX_LLM_RETRIES: int = 2
+    JOB_EXTRACTION_MAX_INPUT_CHARS: int = 40_000
+
     # Kafka connection
     KAFKA_BOOTSTRAP_SERVERS: str = ENV_VARS.get(
         "KAFKA_BOOTSTRAP_SERVERS", "localhost:9092"
