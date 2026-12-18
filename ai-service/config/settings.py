@@ -42,6 +42,38 @@ class Settings(BaseSettings):
     JOB_EXTRACTION_MAX_LLM_RETRIES: int = 2
     JOB_EXTRACTION_MAX_INPUT_CHARS: int = 40_000
 
+    
+    # Profile Extraction
+    PROFILE_EXTRACTION_MAX_LLM_RETRIES: int = int(  # noqa: PIE794
+        ENV_VARS.get("PROFILE_EXTRACTION_MAX_LLM_RETRIES", "2")
+    )
+
+    # profile-service client (for fetching CandidateProfileResponse during job comparison)
+    PROFILE_SERVICE_URL: str = ENV_VARS.get(
+        "PROFILE_SERVICE_URL", "http://localhost:8080"
+    )
+    PROFILE_SERVICE_PROFILE_PATH: str = ENV_VARS.get(
+        "PROFILE_SERVICE_PROFILE_PATH", "/api/v1/profiles/{profile_id}"
+    )
+    PROFILE_SERVICE_TIMEOUT_SECONDS: float = float(
+        ENV_VARS.get("PROFILE_SERVICE_TIMEOUT_SECONDS", "15.0")
+    )
+    PROFILE_SERVICE_MAX_RETRIES: int = int(
+        ENV_VARS.get("PROFILE_SERVICE_MAX_RETRIES", "2")
+    )
+
+    # Job Comparison
+    JOB_COMPARISON_MAX_LLM_RETRIES: int = int(
+        ENV_VARS.get("JOB_COMPARISON_MAX_LLM_RETRIES", "2")
+    )
+    JOB_COMPARISON_MAX_JD_CHARS: int = int(
+        ENV_VARS.get("JOB_COMPARISON_MAX_JD_CHARS", "20000")
+    )
+    JOB_COMPARISON_MAX_PROFILE_CHARS: int = int(
+        ENV_VARS.get("JOB_COMPARISON_MAX_PROFILE_CHARS", "24000")
+    )
+
+
     # Kafka connection
     KAFKA_BOOTSTRAP_SERVERS: str = ENV_VARS.get(
         "KAFKA_BOOTSTRAP_SERVERS", "localhost:9092"
