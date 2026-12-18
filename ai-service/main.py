@@ -1,13 +1,13 @@
 import logging
 import signal
 
-from config import minio_storage
+from config import minio_storage, settings
 from messaging.consumer import KafkaEventListener
 from messaging.producer import AIEventProducer
+from profile_extraction import PROMPT_VERSION, run_profile_extraction
 from schemas import (
     AiUsageDTO,
     ExtractedJobPostingDTO,
-    ExtractedProfileDTO,
     ExtractionUsageDTO,
     JobComparisonCompletedEventDTO,
     JobComparisonFailedEventDTO,
@@ -34,50 +34,76 @@ def build_listener() -> KafkaEventListener:
 
     def handle_resume_requested(envelope: ResumeExtractionRequestedEnvelope) -> None:
         data = envelope.data
+        attempt_number = data.attemptNumber or 1
+
+        # 1. Always emit `started` and flush before invoking LangGraph
         producer.publish_resume_started(
             ResumeExtractionStartedEventDTO(
                 userId=data.userId,
                 resumeId=data.resumeId,
                 quotaReservationKey=data.quotaReservationKey,
-                attemptNumber=data.attemptNumber,
-                provider="GEMINI",
-                modelName="gemini-2.5-flash",
+                attemptNumber=attempt_number,
+                provider="OPENAI",
+                modelName=settings.OPENAI_MODEL,
             ),
             correlation_id=envelope.correlationId,
         )
+        producer.flush(timeout=5.0)
+
         try:
-            file_bytes = minio_storage.download_object(data.storageKey)
-            logger.info(
-                "Downloaded resumeId=%s fileType=%s (%d bytes) key=%s",
-                data.resumeId,
-                data.fileType,
-                len(file_bytes),
-                data.storageKey,
+            # 2. Execute LangGraph profile extraction workflow
+            result = run_profile_extraction(
+                request=data,
+                correlation_id=envelope.correlationId,
             )
 
-            # TODO: parse PDF/DOCX bytes into ExtractedProfileDTO + ExtractionUsageDTO
-            extracted_profile = ExtractedProfileDTO()
+            extracted_profile = result.get("extracted_profile")
+            error_code = result.get("error_code")
+
+            if error_code or extracted_profile is None:
+                producer.publish_resume_failed(
+                    ResumeExtractionFailedEventDTO(
+                        userId=data.userId,
+                        resumeId=data.resumeId,
+                        quotaReservationKey=data.quotaReservationKey,
+                        errorCode=error_code or "RESUME_PROCESSING_ERROR",
+                        errorMessage=result.get("error_message") or "Resume extraction failed.",
+                        retryable=bool(result.get("retryable", False)),
+                        attemptNumber=attempt_number,
+                    ),
+                    correlation_id=envelope.correlationId,
+                )
+                return
+
             usage = ExtractionUsageDTO(
-                promptTokens=0,
-                completionTokens=0,
-                totalTokens=0,
-                latencyMs=0,
+                promptTokens=result.get("prompt_tokens", 0),
+                completionTokens=result.get("completion_tokens", 0),
+                totalTokens=result.get("total_tokens", 0),
+                latencyMs=result.get("latency_ms", 0),
             )
 
+            # 3. Emit `completed` with structured profile + token usage
             producer.publish_resume_completed(
                 ResumeExtractionCompletedEventDTO(
                     userId=data.userId,
                     resumeId=data.resumeId,
                     quotaReservationKey=data.quotaReservationKey,
-                    provider="GEMINI",
-                    modelName="gemini-2.5-flash",
-                    promptVersion="resume-extract-v2.0",
+                    provider="OPENAI",
+                    modelName=result.get("model_name", settings.OPENAI_MODEL),
+                    promptVersion=result.get("prompt_version", PROMPT_VERSION),
+                    confidenceScore=result.get("confidence_score", 0.0),
+                    contentHash=result.get("content_hash"),
                     extractedProfile=extracted_profile,
                     usage=usage,
                 ),
                 correlation_id=envelope.correlationId,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
+            logger.exception(
+                "Unhandled exception during resume extraction resumeId=%s userId=%s",
+                data.resumeId,
+                data.userId,
+            )
             producer.publish_resume_failed(
                 ResumeExtractionFailedEventDTO(
                     userId=data.userId,
@@ -86,7 +112,7 @@ def build_listener() -> KafkaEventListener:
                     errorCode="RESUME_PROCESSING_ERROR",
                     errorMessage=str(exc),
                     retryable=False,
-                    attemptNumber=data.attemptNumber,
+                    attemptNumber=attempt_number,
                 ),
                 correlation_id=envelope.correlationId,
             )
@@ -100,13 +126,14 @@ def build_listener() -> KafkaEventListener:
                 jobPostingId=data.jobPostingId,
                 quotaReservationKey=data.quotaReservationKey,
                 attemptNumber=data.attemptNumber,
-                provider="GEMINI",
-                modelName="gemini-2.5-flash",
+                provider="OPENAI",
+                modelName=settings.OPENAI_MODEL,
             ),
             correlation_id=envelope.correlationId,
         )
+        producer.flush(timeout=5.0)
         try:
-            # TODO: extract structured job posting from data.rawText / data.canonicalUrl / data.sourceDomain
+            # TODO: wire job_extraction LangGraph here
             extracted_job = ExtractedJobPostingDTO(sourceDomain=data.sourceDomain)
             usage = AiUsageDTO(
                 promptTokens=0,
@@ -121,8 +148,8 @@ def build_listener() -> KafkaEventListener:
                     captureId=data.captureId,
                     jobPostingId=data.jobPostingId,
                     quotaReservationKey=data.quotaReservationKey,
-                    provider="GEMINI",
-                    modelName="gemini-2.5-flash",
+                    provider="OPENAI",
+                    modelName=settings.OPENAI_MODEL,
                     promptVersion="job-extract-v1.0",
                     contentHash=data.rawTextHash,
                     extractedJob=extracted_job,
@@ -131,7 +158,11 @@ def build_listener() -> KafkaEventListener:
                 ),
                 correlation_id=envelope.correlationId,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
+            logger.exception(
+                "Job extraction failed for jobPostingId=%s",
+                data.jobPostingId,
+            )
             producer.publish_job_extraction_failed(
                 JobExtractionFailedEventDTO(
                     userId=data.userId,
@@ -158,7 +189,7 @@ def build_listener() -> KafkaEventListener:
                 job_snapshot.title if job_snapshot else None,
             )
 
-            # TODO: load candidate profile for data.profileId/data.resumeId and compare against job_snapshot
+            # TODO: wire job_comparison LangGraph here
             comparison_report = {}
             usage = AiUsageDTO(
                 promptTokens=0,
@@ -175,8 +206,8 @@ def build_listener() -> KafkaEventListener:
                     resumeId=data.resumeId,
                     jobPostingId=data.jobPostingId,
                     quotaReservationKey=data.quotaReservationKey,
-                    provider="GEMINI",
-                    modelName="gemini-2.5-flash",
+                    provider="OPENAI",
+                    modelName=settings.OPENAI_MODEL,
                     promptVersion="ats-compare-v1.0",
                     matchPercentage=0.0,
                     matchSkillCount=0,
@@ -186,7 +217,12 @@ def build_listener() -> KafkaEventListener:
                 ),
                 correlation_id=envelope.correlationId,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
+            logger.exception(
+                "Job comparison failed for comparisonId=%s jobPostingId=%s",
+                data.comparisonId,
+                data.jobPostingId,
+            )
             producer.publish_job_comparison_failed(
                 JobComparisonFailedEventDTO(
                     userId=data.userId,
