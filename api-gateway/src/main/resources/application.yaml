@@ -49,7 +49,7 @@ spring:
             - id: job-service
               uri: ${JOB_SERVICE_URL}
               predicates:
-                - Path=/api/v1/applications/**,/api/v1/captures/**,/api/v1/comparisons,/api/v1/jobs
+                - Path=/api/v1/applications/**,/api/v1/captures/**,/api/v1/comparisons/**,/api/v1/jobs/**
 
 jwt:
   secret:

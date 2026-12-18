@@ -1,0 +1,5 @@
+confluent-kafka
+minio
+pydantic
+pydantic-settings
+
