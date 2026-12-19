@@ -141,7 +141,7 @@ public class JobApplicationServiceImpl implements JobApplicationService {
     @Transactional(readOnly = true)
     public ApplicationDetailResponse getApplicationDetail(Long userId, Long applicationId) {
         validateUserId(userId);
-        validateId(applicationId, "applicationId");
+        validateId(applicationId);
 
         JobApplicationEntity application = jobApplicationRepository.findWithDetailsByIdAndUserId(applicationId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Job application not found with id: " + applicationId));
@@ -157,7 +157,7 @@ public class JobApplicationServiceImpl implements JobApplicationService {
             UpdateApplicationStatusRequest request
     ) {
         validateUserId(userId);
-        validateId(applicationId, "applicationId");
+        validateId(applicationId);
         if (request == null || request.status() == null) {
             throw new IllegalArgumentException("Application status is required");
         }
@@ -194,7 +194,7 @@ public class JobApplicationServiceImpl implements JobApplicationService {
             UpdateApplicationResumeRequest request
     ) {
         validateUserId(userId);
-        validateId(applicationId, "applicationId");
+        validateId(applicationId);
         if (request == null || request.profileId() == null || request.resumeId() == null) {
             throw new IllegalArgumentException("Valid profileId and resumeId are required");
         }
@@ -218,7 +218,7 @@ public class JobApplicationServiceImpl implements JobApplicationService {
     @Transactional
     public void deleteApplication(Long userId, Long applicationId) {
         validateUserId(userId);
-        validateId(applicationId, "applicationId");
+        validateId(applicationId);
 
         JobApplicationEntity application = jobApplicationRepository.findWithDetailsByIdAndUserId(applicationId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Job application not found with id: " + applicationId));
@@ -303,9 +303,9 @@ public class JobApplicationServiceImpl implements JobApplicationService {
         }
     }
 
-    private void validateId(Long id, String fieldName) {
+    private void validateId(Long id) {
         if (id == null || id <= 0) {
-            throw new IllegalArgumentException("Valid " + fieldName + " is required");
+            throw new IllegalArgumentException("Valid " + "applicationId" + " is required");
         }
     }
 }
