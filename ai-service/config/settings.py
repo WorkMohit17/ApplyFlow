@@ -50,7 +50,7 @@ class Settings(BaseSettings):
 
     # profile-service client (for fetching CandidateProfileResponse during job comparison)
     PROFILE_SERVICE_URL: str = ENV_VARS.get(
-        "PROFILE_SERVICE_URL", "http://localhost:8080"
+        "PROFILE_SERVICE_URL", "http://localhost:8082"
     )
     PROFILE_SERVICE_PROFILE_PATH: str = ENV_VARS.get(
         "PROFILE_SERVICE_PROFILE_PATH", "/api/v1/profiles/{profile_id}"

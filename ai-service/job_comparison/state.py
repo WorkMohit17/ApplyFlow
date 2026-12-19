@@ -8,7 +8,7 @@ JobSkillImportanceLabel = Literal["REQUIRED", "PREFERRED", "NICE_TO_HAVE", "UNSP
 
 
 # =============================================================================
-# CandidateProfileResponse mirror (fetched from profile-service over HTTP)
+# CandidateProfileResponse mirror (matches profile-service GET /profiles/{id})
 # =============================================================================
 
 class CandidateSkillSnapshot(BaseModel):
@@ -16,11 +16,8 @@ class CandidateSkillSnapshot(BaseModel):
 
     id: int | None = None
     skillName: str
-    category: str | None = None
-    proficiency: str | None = None
+    proficiencyLevel: str | None = None
     yearsOfExperience: int | None = None
-    confidence: int | None = None
-    source: str | None = None
 
 
 class CandidateEducationSnapshot(BaseModel):
@@ -33,8 +30,8 @@ class CandidateEducationSnapshot(BaseModel):
     cgpa: float | None = None
     percentage: float | None = None
     scale: float | None = None
-    startYear: int | None = None
-    endYear: int | None = None
+    startYear: str | int | None = None  # Java LocalDateTime (e.g. "2023-01-01T00:00:00")
+    endYear: str | int | None = None
 
 
 class CandidateExperienceSnapshot(BaseModel):
@@ -44,11 +41,12 @@ class CandidateExperienceSnapshot(BaseModel):
     companyName: str | None = None
     jobTitle: str | None = None
     employmentType: str | None = None
-    startDate: str | None = None
-    endDate: str | None = None
+    location: str | None = None
+    startDate: str | None = None              # Java LocalDateTime
+    endDate: str | None = None                # Java LocalDateTime
     isCurrent: bool | None = False
     description: str | None = None
-    extractedBullets: list[str] = Field(default_factory=list)
+    extractedSkills: list[str] = Field(default_factory=list)
 
 
 class CandidateProjectSnapshot(BaseModel):
@@ -57,8 +55,8 @@ class CandidateProjectSnapshot(BaseModel):
     id: int | None = None
     name: str
     description: str | None = None
-    extractedBullets: list[str] = Field(default_factory=list)
     techStack: list[str] = Field(default_factory=list)
+    extractedBullets: list[str] = Field(default_factory=list)
     projectUrl: str | None = None
     startDate: str | None = None
     endDate: str | None = None
@@ -70,9 +68,9 @@ class CandidateCertificationSnapshot(BaseModel):
     id: int | None = None
     name: str
     issuer: str | None = None
+    credentialUrl: str | None = None
     issueDate: str | None = None
     expiryDate: str | None = None
-    credentialUrl: str | None = None
 
 
 class CandidateProfileSnapshot(BaseModel):
@@ -81,6 +79,7 @@ class CandidateProfileSnapshot(BaseModel):
     id: int | None = None
     userId: int | None = None
     resumeId: int | None = None
+    isActive: bool | None = None
     fullName: str | None = None
     email: str | None = None
     phoneNumber: str | None = None
@@ -88,13 +87,14 @@ class CandidateProfileSnapshot(BaseModel):
     headline: str | None = None
     summary: str | None = None
     totalExperienceMonths: int | None = 0
-    profileVersion: int | None = None
     completenessScore: int | None = None
     skills: list[CandidateSkillSnapshot] = Field(default_factory=list)
-    educationEntries: list[CandidateEducationSnapshot] = Field(default_factory=list)
-    experienceEntries: list[CandidateExperienceSnapshot] = Field(default_factory=list)
+    experiences: list[CandidateExperienceSnapshot] = Field(default_factory=list)
+    educations: list[CandidateEducationSnapshot] = Field(default_factory=list)
     projects: list[CandidateProjectSnapshot] = Field(default_factory=list)
     certifications: list[CandidateCertificationSnapshot] = Field(default_factory=list)
+    createdAt: str | None = None
+    updatedAt: str | None = None
 
 
 # =============================================================================

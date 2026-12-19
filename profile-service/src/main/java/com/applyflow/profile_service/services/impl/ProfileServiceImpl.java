@@ -23,6 +23,14 @@ public class ProfileServiceImpl implements ProfileService {
 
     @Override
     @Transactional(readOnly = true)
+    public CandidateProfileResponse getProfile(Long profileId) {
+        CandidateProfileEntity profile =  candidateProfileRepository.findById(profileId)
+                .orElseThrow(()-> new ResourceNotFoundException("Profile not found"));
+        return profileMapper.toResponse(profile);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public CandidateProfileResponse getMyProfile(Long userId) {
         validateUserId(userId);
         CandidateProfileEntity profile = resolveActiveOrLatestProfile(userId);

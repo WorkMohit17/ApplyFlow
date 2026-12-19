@@ -49,7 +49,7 @@ _IMPORTANCE_WEIGHT = {
 
 
 # ---------------------------------------------------------------------------
-# OpenAI LLM Factory (cached per process; mirrors profile_extraction & job_extraction)
+# OpenAI LLM Factory (cached per process)
 # ---------------------------------------------------------------------------
 
 @lru_cache(maxsize=1)
@@ -73,6 +73,23 @@ def get_llm() -> ChatOpenAI:
 # ---------------------------------------------------------------------------
 # Formatting, Normalization & Deterministic Scoring Helpers
 # ---------------------------------------------------------------------------
+
+def _format_date_label(value: str | None) -> str:
+    if not value or not str(value).strip():
+        return "N/A"
+    return str(value).strip().split("T", 1)[0]
+
+
+def _format_year_label(value: str | int | None) -> str:
+    if value is None:
+        return "?"
+    if isinstance(value, int):
+        return str(value)
+    raw = str(value).strip()
+    if len(raw) >= 4 and raw[:4].isdigit():
+        return raw[:4]
+    return raw or "?"
+
 
 def _to_skill_slug(raw_name: str) -> str:
     value = raw_name.strip().lower()
@@ -116,35 +133,35 @@ def _render_profile_markdown(profile: CandidateProfileSnapshot, max_chars: int) 
         lines.append("\n## Skills")
         for s in profile.skills:
             meta: list[str] = []
-            if s.category:
-                meta.append(s.category)
-            if s.proficiency:
-                meta.append(s.proficiency)
-            if s.yearsOfExperience is not None:
+            if s.proficiencyLevel:
+                meta.append(s.proficiencyLevel)
+            if s.yearsOfExperience is not None and s.yearsOfExperience > 0:
                 meta.append(f"{s.yearsOfExperience}y")
             suffix = f" ({', '.join(meta)})" if meta else ""
             lines.append(f"- {s.skillName}{suffix}")
 
-    if profile.experienceEntries:
+    if profile.experiences:
         lines.append("\n## Experience")
-        for exp in profile.experienceEntries:
+        for exp in profile.experiences:
             title_parts = [p for p in (exp.jobTitle, f"at {exp.companyName}" if exp.companyName else None) if p]
             header = " ".join(title_parts) or "Role"
-            end_label = "Present" if exp.isCurrent else (exp.endDate or "N/A")
-            period = f"{exp.startDate or 'N/A'} to {end_label}"
-            emp_type = f" | {exp.employmentType}" if exp.employmentType else ""
-            lines.append(f"### {header} ({period}{emp_type})")
+            end_label = "Present" if exp.isCurrent else _format_date_label(exp.endDate)
+            period = f"{_format_date_label(exp.startDate)} to {end_label}"
+            extras = [x for x in (exp.employmentType, exp.location) if x]
+            extra_str = f" | {' | '.join(extras)}" if extras else ""
+            lines.append(f"### {header} ({period}{extra_str})")
             if exp.description:
                 lines.append(exp.description.strip())
-            for bullet in exp.extractedBullets:
-                if bullet and bullet.strip():
-                    lines.append(f"- {bullet.strip()}")
+            if exp.extractedSkills:
+                cleaned_exp_skills = [sk.strip() for sk in exp.extractedSkills if sk and sk.strip()]
+                if cleaned_exp_skills:
+                    lines.append("Skills: " + ", ".join(cleaned_exp_skills))
 
     if profile.projects:
         lines.append("\n## Projects")
         for proj in profile.projects:
             lines.append(f"### {proj.name}")
-            if proj.description:
+            if proj.description and proj.description.strip() != proj.name.strip():
                 lines.append(proj.description.strip())
             if proj.techStack:
                 lines.append("Tech stack: " + ", ".join(t.strip() for t in proj.techStack if t and t.strip()))
@@ -152,12 +169,12 @@ def _render_profile_markdown(profile: CandidateProfileSnapshot, max_chars: int) 
                 if bullet and bullet.strip():
                     lines.append(f"- {bullet.strip()}")
 
-    if profile.educationEntries:
+    if profile.educations:
         lines.append("\n## Education")
-        for edu in profile.educationEntries:
+        for edu in profile.educations:
             deg = " ".join(p for p in (edu.degree, f"in {edu.field}" if edu.field else None) if p) or "Degree"
             inst = f" — {edu.institution}" if edu.institution else ""
-            years = f" ({edu.startYear or '?'}-{edu.endYear or '?'})"
+            years = f" ({_format_year_label(edu.startYear)}-{_format_year_label(edu.endYear)})"
             grades = ""
             if edu.cgpa is not None:
                 scale_part = f"/{edu.scale:g}" if edu.scale is not None else ""
@@ -170,7 +187,7 @@ def _render_profile_markdown(profile: CandidateProfileSnapshot, max_chars: int) 
         lines.append("\n## Certifications")
         for cert in profile.certifications:
             issuer = f" ({cert.issuer})" if cert.issuer else ""
-            date_label = f" [{cert.issueDate}]" if cert.issueDate else ""
+            date_label = f" [{_format_date_label(cert.issueDate)}]" if cert.issueDate else ""
             lines.append(f"- {cert.name}{issuer}{date_label}")
 
     rendered = "\n".join(lines).strip()
@@ -253,7 +270,6 @@ def _deduplicate_and_align_skills(
         if not slug:
             continue
 
-        # Preserve explicit importance from job_posting.skills when available
         resolved_importance = job_importance_map.get(slug) or job_importance_map.get(_to_skill_slug(name))
         if not resolved_importance or resolved_importance == "UNSPECIFIED":
             resolved_importance = _normalize_importance(item.importance)
@@ -374,13 +390,29 @@ def fetch_profile_node(state: JobComparisonState) -> dict[str, Any]:
                 }
 
             payload = response.json()
-            profile = CandidateProfileSnapshot.model_validate(payload)
+            # Unwrap GlobalResponseHandler's APIResponse envelope: { "data": {...}, "timeStamp": "..." }
+            if isinstance(payload, dict) and "data" in payload:
+                raw_profile = payload["data"]
+                if not isinstance(raw_profile, dict):
+                    return {
+                        "error_code": "INVALID_PROFILE_PAYLOAD",
+                        "error_message": (
+                            f"Expected object inside response 'data' for profileId={profile_id}, "
+                            f"got {type(raw_profile).__name__}."
+                        ),
+                        "retryable": False,
+                    }
+            else:
+                raw_profile = payload
+
+            profile = CandidateProfileSnapshot.model_validate(raw_profile)
             logger.info(
-                "Fetched candidate profileId=%s userId=%s skills=%d exp=%d projects=%d",
+                "Fetched candidate profileId=%s userId=%s skills=%d exp=%d edu=%d projects=%d",
                 profile_id,
                 user_id,
                 len(profile.skills),
-                len(profile.experienceEntries),
+                len(profile.experiences),
+                len(profile.educations),
                 len(profile.projects),
             )
             return {"candidate_profile": profile}
@@ -435,9 +467,9 @@ def prepare_comparison_node(state: JobComparisonState) -> dict[str, Any]:
     if profile is None or not any(
         [
             profile.skills,
-            profile.experienceEntries,
+            profile.experiences,
             profile.projects,
-            profile.educationEntries,
+            profile.educations,
             profile.summary,
         ]
     ):
