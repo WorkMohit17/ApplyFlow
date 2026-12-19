@@ -32,6 +32,12 @@ public class ProfileController {
         return ResponseEntity.ok(profileService.updateMyProfile(userId, request));
     }
 
+    @GetMapping("/{profileId}")
+    public ResponseEntity<CandidateProfileResponse> getProfileById(@PathVariable("profileId") Long profileId
+    ) {
+        return ResponseEntity.ok(profileService.getProfile(profileId));
+    }
+
     @GetMapping("/resumes/{resumeId}")
     public ResponseEntity<CandidateProfileResponse> getProfileByResumeId(
             @RequestHeader(USER_ID_HEADER) Long userId,
