@@ -24,6 +24,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -38,6 +39,7 @@ import java.util.Optional;
 
 @RestController
 @RequiredArgsConstructor
+@Slf4j
 public class AuthController {
 
     private static final String ACCESS_TOKEN_COOKIE_NAME = "accessToken";
@@ -71,6 +73,7 @@ public class AuthController {
             HttpServletResponse response
     ) {
         RegisterResponseDTO responseDTO = authService.verifySignupOtp(request);
+        clearAuthCookies(response);
         setAuthCookies(response, responseDTO.getAccessToken(), responseDTO.getRefreshToken());
         return ResponseEntity.noContent().build();
     }
@@ -81,6 +84,7 @@ public class AuthController {
             HttpServletResponse response
     ) {
         LoginResponseDTO responseDTO = authService.login(request);
+        clearAuthCookies(response);
         setAuthCookies(response, responseDTO.getAccessToken(), responseDTO.getRefreshToken());
         return ResponseEntity.noContent().build();
     }
@@ -94,6 +98,7 @@ public class AuthController {
                 .orElseThrow(() -> new InvalidTokenException("Refresh token is missing."));
 
         RefreshTokenResponseDTO responseDTO = authService.refreshToken(new RefreshTokenRequestDTO(resolvedToken));
+        clearAuthCookies(response);
         setAuthCookies(response, responseDTO.getAccessToken(), responseDTO.getRefreshToken());
         return ResponseEntity.noContent().build();
     }
@@ -154,6 +159,7 @@ public class AuthController {
     private Optional<String> extractCookieValue(HttpServletRequest request) {
         Cookie[] cookies = request.getCookies();
         if (cookies == null) {
+            log.info("cookies are null!");
             return Optional.empty();
         }
         return Arrays.stream(cookies)

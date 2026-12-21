@@ -149,6 +149,8 @@ public class AuthServiceImpl implements AuthService {
         user.setLastLoginAt(LocalDateTime.now());
         userRepository.save(user);
 
+        refreshTokenRepository.revokeAllActiveByUserId(user.getId(), LocalDateTime.now());
+
         String accessToken = jwtService.generateAccessToken(user);
         String refreshToken = issueAndPersistRefreshToken(user);
 
