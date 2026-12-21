@@ -72,6 +72,7 @@ public class JobAnalyticsServiceImpl implements JobAnalyticsService {
 
         UserAnalyticsSummaryEntity summary = getOrCreateSummary(event.getUserId());
         summary.setTotalJobsDetected(summary.getTotalJobsDetected() + 1);
+        summary.setTotalSavedJobs(summary.getTotalSavedJobs() + 1);
         summaryRepository.save(summary);
 
         String sourceLabel = eventMapper.resolveText(
