@@ -26,8 +26,7 @@ import org.springframework.core.io.InputStreamResource;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -56,12 +55,17 @@ public class ResumeServiceImpl implements ResumeService {
     private final FileStorageService fileStorageService;
     private final QuotaReservationClient quotaReservationClient;
     private final ProfileEventPublisher profileEventPublisher;
+    private final TransactionTemplate transactionTemplate;
 
     @Value("${app.resume.max-size-bytes:5242880}")
     private long maxResumeSizeBytes;
 
+    private record ReservedUploadTxResult(
+            ResumeExtractionRequestedEventDTO eventPayload,
+            ResumeUploadResponse response
+    ) {}
+
     @Override
-    @Transactional
     public ResumeUploadResponse uploadResume(Long userId, MultipartFile file) {
         validateUserId(userId);
         byte[] fileBytes = readAndValidateFile(file);
@@ -70,76 +74,125 @@ public class ResumeServiceImpl implements ResumeService {
         ResumeFileType fileType = resolveFileType(originalFileName, file.getContentType());
         String sha256 = computeSha256(fileBytes);
 
-        Optional<ResumeEntity> existingDuplicate = resumeRepository
-                .findFirstByUserIdAndSha256AndParsingStatusNotOrderByCreatedAtDesc(
-                        userId,
-                        sha256,
-                        ParsingStatus.FAILED
-                );
-
-        if (existingDuplicate.isPresent()) {
+        // 1. Short duplicate check before touching MinIO or billing credits
+        ResumeUploadResponse duplicateResponse = transactionTemplate.execute(status -> {
+            Optional<ResumeEntity> existingDuplicate = resumeRepository
+                    .findFirstByUserIdAndSha256AndParsingStatusNotOrderByCreatedAtDesc(
+                            userId,
+                            sha256,
+                            ParsingStatus.FAILED
+                    );
+            if (existingDuplicate.isEmpty()) {
+                return null;
+            }
             ResumeEntity duplicate = existingDuplicate.get();
             log.info("Duplicate resume detected for userId={}, existingResumeId={}, sha256={}",
                     userId, duplicate.getId(), sha256);
             return resumeMapper.toUploadResponse(duplicate, true);
+        });
+
+        if (duplicateResponse != null) {
+            return duplicateResponse;
         }
 
+        // 2. Upload file to MinIO outside DB transaction
         String storageKey = buildStorageKey(userId, originalFileName);
         fileStorageService.upload(file, storageKey);
 
+        // 3. Persist PENDING resume + initial profile (short DB tx) to obtain resumeId
+        Long savedResumeId;
+        int attemptNumber = 1;
         try {
-            boolean hasActiveProfile = candidateProfileRepository.existsByUserIdAndIsActiveTrue(userId);
+            savedResumeId = transactionTemplate.execute(status -> {
+                boolean hasActiveProfile = candidateProfileRepository.existsByUserIdAndIsActiveTrue(userId);
 
-            ResumeEntity resume = new ResumeEntity();
-            resume.setUserId(userId);
-            resume.setFileName(originalFileName);
-            resume.setStorageKey(storageKey);
-            resume.setFileType(fileType);
-            resume.setFileSize((long) fileBytes.length);
-            resume.setSha256(sha256);
-            resume.setParsingStatus(ParsingStatus.PENDING);
-            resume.setQuotaReservationStatus(QUOTA_STATUS_PENDING);
-            resume.setAttemptCount(1);
+                ResumeEntity resume = new ResumeEntity();
+                resume.setUserId(userId);
+                resume.setFileName(originalFileName);
+                resume.setStorageKey(storageKey);
+                resume.setFileType(fileType);
+                resume.setFileSize((long) fileBytes.length);
+                resume.setSha256(sha256);
+                resume.setParsingStatus(ParsingStatus.PENDING);
+                resume.setQuotaReservationStatus(QUOTA_STATUS_PENDING);
+                resume.setAttemptCount(attemptNumber);
 
-            CandidateProfileEntity initialProfile = new CandidateProfileEntity();
-            initialProfile.setUserId(userId);
-            initialProfile.setIsActive(!hasActiveProfile);
-            initialProfile.setTotalExperienceMonths(0);
-            initialProfile.setCompletenessScore(0);
+                CandidateProfileEntity initialProfile = new CandidateProfileEntity();
+                initialProfile.setUserId(userId);
+                initialProfile.setIsActive(!hasActiveProfile);
+                initialProfile.setTotalExperienceMonths(0);
+                initialProfile.setCompletenessScore(0);
 
-            resume.setProfile(initialProfile);
+                resume.setProfile(initialProfile);
 
-            ResumeEntity savedResume = resumeRepository.saveAndFlush(resume);
-
-            String quotaReservationKey = buildQuotaReservationKey(
-                    userId,
-                    savedResume.getId(),
-                    savedResume.getAttemptCount()
-            );
-
-            quotaReservationClient.reserveExtractionCredit(
-                    userId,
-                    savedResume.getId(),
-                    quotaReservationKey
-            );
-
-            savedResume.setQuotaReservationStatus(QUOTA_STATUS_RESERVED);
-            savedResume = resumeRepository.save(savedResume);
-
-            ResumeExtractionRequestedEventDTO eventPayload =
-                    resumeMapper.toExtractionRequestedEvent(savedResume, quotaReservationKey);
-            String correlationId = MDC.get(CORRELATION_ID_MDC_KEY);
-
-            publishExtractionRequestedAfterCommit(eventPayload, correlationId, storageKey, quotaReservationKey);
-
-            log.info("Uploaded resumeId={} for userId={}, storageKey={}, reservationKey={}",
-                    savedResume.getId(), userId, storageKey, quotaReservationKey);
-
-            return resumeMapper.toUploadResponse(savedResume, false);
+                return resumeRepository.saveAndFlush(resume).getId();
+            });
         } catch (RuntimeException ex) {
             safelyDeleteMinioObject(storageKey);
             throw ex;
         }
+
+        if (savedResumeId == null) {
+            safelyDeleteMinioObject(storageKey);
+            throw new IllegalStateException("Failed to persist resume metadata.");
+        }
+
+        String quotaReservationKey = buildQuotaReservationKey(userId, savedResumeId, attemptNumber);
+
+        // 4. Reserve credit outside DB transaction; clean up DB row + MinIO if denied or unavailable
+        try {
+            quotaReservationClient.reserveExtractionCredit(userId, savedResumeId, quotaReservationKey);
+        } catch (RuntimeException ex) {
+            safelyDeleteResumeRecord(savedResumeId);
+            safelyDeleteMinioObject(storageKey);
+            throw ex;
+        }
+
+        // 5. Mark reservation RESERVED and build event/response while session is open
+        ReservedUploadTxResult txResult;
+        try {
+            txResult = transactionTemplate.execute(status -> {
+                ResumeEntity resume = resumeRepository.findById(savedResumeId)
+                        .orElseThrow(() -> new IllegalStateException(
+                                "Resume disappeared before reservation confirmation: id=" + savedResumeId
+                        ));
+                resume.setQuotaReservationStatus(QUOTA_STATUS_RESERVED);
+                ResumeEntity updated = resumeRepository.save(resume);
+
+                ResumeExtractionRequestedEventDTO eventPayload =
+                        resumeMapper.toExtractionRequestedEvent(updated, quotaReservationKey);
+                ResumeUploadResponse response = resumeMapper.toUploadResponse(updated, false);
+                return new ReservedUploadTxResult(eventPayload, response);
+            });
+        } catch (RuntimeException ex) {
+            quotaReservationClient.releaseExtractionCreditSilently(userId, savedResumeId, quotaReservationKey);
+            safelyDeleteResumeRecord(savedResumeId);
+            safelyDeleteMinioObject(storageKey);
+            throw ex;
+        }
+
+        if (txResult == null) {
+            quotaReservationClient.releaseExtractionCreditSilently(userId, savedResumeId, quotaReservationKey);
+            safelyDeleteResumeRecord(savedResumeId);
+            safelyDeleteMinioObject(storageKey);
+            throw new IllegalStateException("Failed to confirm credit reservation for resumeId=" + savedResumeId);
+        }
+
+        // 6. Publish Kafka event outside DB transaction; compensate on synchronous publish failure
+        String correlationId = MDC.get(CORRELATION_ID_MDC_KEY);
+        try {
+            profileEventPublisher.publishResumeExtractionRequested(txResult.eventPayload(), correlationId);
+        } catch (RuntimeException ex) {
+            quotaReservationClient.releaseExtractionCreditSilently(userId, savedResumeId, quotaReservationKey);
+            safelyDeleteResumeRecord(savedResumeId);
+            safelyDeleteMinioObject(storageKey);
+            throw ex;
+        }
+
+        log.info("Uploaded resumeId={} for userId={}, storageKey={}, reservationKey={}",
+                savedResumeId, userId, storageKey, quotaReservationKey);
+
+        return txResult.response();
     }
 
     @Override
@@ -171,32 +224,6 @@ public class ResumeServiceImpl implements ResumeService {
                 .stream()
                 .map(resumeMapper::toSummaryResponse)
                 .toList();
-    }
-
-    private void publishExtractionRequestedAfterCommit(
-            ResumeExtractionRequestedEventDTO eventPayload,
-            String correlationId,
-            String storageKey,
-            String quotaReservationKey
-    ) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    profileEventPublisher.publishResumeExtractionRequested(eventPayload, correlationId);
-                }
-
-                @Override
-                public void afterCompletion(int status) {
-                    if (status != STATUS_COMMITTED) {
-                        safelyDeleteMinioObject(storageKey);
-                        safelyReleaseQuota(eventPayload.getUserId(), eventPayload.getResumeId(), quotaReservationKey);
-                    }
-                }
-            });
-        } else {
-            profileEventPublisher.publishResumeExtractionRequested(eventPayload, correlationId);
-        }
     }
 
     private ResumeEntity findOwnedResume(Long userId, Long resumeId) {
@@ -286,19 +313,21 @@ public class ResumeServiceImpl implements ResumeService {
         }
     }
 
+    private void safelyDeleteResumeRecord(Long resumeId) {
+        try {
+            transactionTemplate.executeWithoutResult(status ->
+                    resumeRepository.findById(resumeId).ifPresent(resumeRepository::delete)
+            );
+        } catch (Exception ex) {
+            log.warn("Failed to cleanup resume record resumeId={} after rollback: {}", resumeId, ex.getMessage());
+        }
+    }
+
     private void safelyDeleteMinioObject(String storageKey) {
         try {
             fileStorageService.delete(storageKey);
         } catch (Exception ex) {
             log.warn("Failed to cleanup MinIO object storageKey={} after rollback: {}", storageKey, ex.getMessage());
-        }
-    }
-
-    private void safelyReleaseQuota(Long userId, Long resumeId, String quotaReservationKey) {
-        try {
-            quotaReservationClient.releaseExtractionCredit(userId, resumeId, quotaReservationKey);
-        } catch (Exception ex) {
-            log.warn("Failed to release quota reservationKey={} after rollback: {}", quotaReservationKey, ex.getMessage());
         }
     }
 
