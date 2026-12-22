@@ -27,6 +27,12 @@ public class NoOpBillingServiceClient implements BillingServiceClient {
     }
 
     @Override
+    public void captureQuotaSilently(Long userId, String quotaReservationKey, Long referenceId) {
+        log.info("Billing service disabled; skipping quota capture [userId={}, reservationKey={}, referenceId={}]",
+                userId, quotaReservationKey, referenceId);
+    }
+
+    @Override
     public void releaseOrRefundQuotaSilently(Long userId, String quotaReservationKey) {
         log.info("Billing service disabled; skipping quota release [userId={}, reservationKey={}]",
                 userId, quotaReservationKey);
