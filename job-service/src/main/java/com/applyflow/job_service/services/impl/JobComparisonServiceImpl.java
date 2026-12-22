@@ -24,28 +24,30 @@ import com.applyflow.job_service.repositories.ResumeJobComparisonRepository;
 import com.applyflow.job_service.services.JobComparisonService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.util.*;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class JobComparisonServiceImpl implements JobComparisonService {
 
+    private static final String FEATURE_RESUME_COMPARISON = "RESUME_COMPARISON";
+    private static final String COMPARISON_KEY_PREFIX = "JOB_CMP:";
+
     private final ResumeJobComparisonRepository comparisonRepository;
     private final JobPostingRepository jobPostingRepository;
     private final BillingServiceClient billingServiceClient;
-
-    @Value("${billing-service-enabled}")
-    private boolean billingServiceEnabled;
-
-    private static final String FEATURE_JOB_COMPARISON = "JOB_COMPARISON";
-
     private final JobQueryMapper jobQueryMapper;
     private final JobEventPublisher jobEventPublisher;
     private final TransactionTemplate transactionTemplate;
@@ -77,24 +79,23 @@ public class JobComparisonServiceImpl implements JobComparisonService {
                 ));
 
         long nextAttempt = existingOpt.map(c -> c.getAttemptCount() + 1).orElse(1L);
-        String quotaKey = FEATURE_JOB_COMPARISON + ":" + userId + ":" + request.resumeId()
-                + ":" + request.jobPostingId() + ":attempt-" + nextAttempt;
+        String quotaKey = COMPARISON_KEY_PREFIX + userId + ":" + request.resumeId()
+                + ":" + request.jobPostingId() + ":a" + nextAttempt;
 
-        if (billingServiceEnabled) {
-            BillingServiceClient.QuotaReservationResult quotaResult = billingServiceClient.consumeOrReserveQuota(
-                    userId,
-                    FEATURE_JOB_COMPARISON,
-                    quotaKey,
-                    request.resumeId() + ":" + request.jobPostingId(),
-                    true
+        // NoOpBillingServiceClient auto-approves when billing-service-enabled=false
+        BillingServiceClient.QuotaReservationResult quotaResult = billingServiceClient.consumeOrReserveQuota(
+                userId,
+                FEATURE_RESUME_COMPARISON,
+                quotaKey,
+                String.valueOf(request.jobPostingId()),
+                true
+        );
+        if (!quotaResult.allowed()) {
+            throw new QuotaExceededException(
+                    quotaResult.message() != null
+                            ? quotaResult.message()
+                            : "Insufficient comparison quota or credits"
             );
-            if (!quotaResult.allowed()) {
-                throw new QuotaExceededException(
-                        quotaResult.message() != null
-                                ? quotaResult.message()
-                                : "Insufficient comparison quota or credits"
-                );
-            }
         }
 
         record ComparisonTxResult(
@@ -138,9 +139,7 @@ public class JobComparisonServiceImpl implements JobComparisonService {
             jobEventPublisher.publishJobComparisonRequested(txResult.event());
             return txResult.response();
         } catch (Exception ex) {
-            if (billingServiceEnabled) {
-                billingServiceClient.releaseOrRefundQuotaSilently(userId, quotaKey);
-            }
+            billingServiceClient.releaseOrRefundQuotaSilently(userId, quotaKey);
             throw ex;
         }
     }
@@ -305,8 +304,18 @@ public class JobComparisonServiceImpl implements JobComparisonService {
 
         comparisonRepository.save(comparison);
 
+        Long resolvedUserId = event.getUserId() != null ? event.getUserId() : comparison.getUserId();
+        String reservationKey = isNotBlank(event.getQuotaReservationKey())
+                ? event.getQuotaReservationKey().trim()
+                : comparison.getQuotaReservationKey();
+        Long comparisonId = comparison.getId();
+
+        if (resolvedUserId != null && isNotBlank(reservationKey)) {
+            runAfterCommit(() -> billingServiceClient.captureQuotaSilently(resolvedUserId, reservationKey, comparisonId));
+        }
+
         log.info("Completed resume-job comparison [comparisonId={}, userId={}, matchPercentage={}, matchedSkills={}, missingSkills={}]",
-                comparison.getId(), comparison.getUserId(), comparison.getMatchPercentage(),
+                comparisonId, resolvedUserId, comparison.getMatchPercentage(),
                 comparison.getMatchSkillCount(), comparison.getMissingSkillCount());
     }
 
@@ -360,8 +369,8 @@ public class JobComparisonServiceImpl implements JobComparisonService {
                 ? event.getQuotaReservationKey().trim()
                 : comparison.getQuotaReservationKey();
 
-        if (billingServiceEnabled && resolvedUserId != null && isNotBlank(reservationKey)) {
-            billingServiceClient.releaseOrRefundQuotaSilently(resolvedUserId, reservationKey);
+        if (resolvedUserId != null && isNotBlank(reservationKey)) {
+            runAfterCommit(() -> billingServiceClient.releaseOrRefundQuotaSilently(resolvedUserId, reservationKey));
         }
 
         log.error("Terminal job comparison failure [comparisonId={}, userId={}, reservationKey={}, error={}]",
@@ -409,6 +418,19 @@ public class JobComparisonServiceImpl implements JobComparisonService {
             payload.putIfAbsent("usage", event.getUsage());
         }
         return payload;
+    }
+
+    private void runAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
     }
 
     private boolean isTerminalStatus(ComparisonStatus status) {

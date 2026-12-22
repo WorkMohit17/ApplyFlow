@@ -1,5 +1,7 @@
 package com.applyflow.job_service.services.impl;
 
+import com.applyflow.job_service.billing.BillingServiceClient;
+import com.applyflow.job_service.billing.BillingServiceClient.QuotaReservationResult;
 import com.applyflow.job_service.dtos.events.JobExtractionRequestedEventDTO;
 import com.applyflow.job_service.dtos.request.JobCaptureRequest;
 import com.applyflow.job_service.dtos.response.JobCaptureResponse;
@@ -9,6 +11,7 @@ import com.applyflow.job_service.entities.JobPostingEntity;
 import com.applyflow.job_service.entities.SavedJobEntity;
 import com.applyflow.job_service.enums.ExtractionStatus;
 import com.applyflow.job_service.enums.SavedJobStatus;
+import com.applyflow.job_service.exceptions.QuotaExceededException;
 import com.applyflow.job_service.exceptions.ResourceNotFoundException;
 import com.applyflow.job_service.kafka.producer.JobEventPublisher;
 import com.applyflow.job_service.mappers.JobCaptureMapper;
@@ -23,12 +26,17 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.Locale;
 import java.util.Optional;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class JobCaptureServiceImpl implements JobCaptureService {
+
+    private static final String FEATURE_JOB_EXTRACTION = "JOB_EXTRACTION";
+    private static final String EXTRACTION_KEY_PREFIX = "JOB_EXT:";
+    private static final int SHORT_HASH_LENGTH = 24;
 
     private final JobCaptureRepository jobCaptureRepository;
     private final JobPostingRepository jobPostingRepository;
@@ -37,6 +45,7 @@ public class JobCaptureServiceImpl implements JobCaptureService {
     private final JobQueryMapper jobQueryMapper;
     private final JobCaptureNormalizer normalizer;
     private final JobEventPublisher jobEventPublisher;
+    private final BillingServiceClient billingServiceClient;
     private final TransactionTemplate transactionTemplate;
 
     private record CaptureTxResult(
@@ -68,7 +77,7 @@ public class JobCaptureServiceImpl implements JobCaptureService {
         String sourceDomain = normalizer.extractSourceDomain(canonicalUrl);
         boolean shouldSaveJob = request.saveJob() == null || request.saveJob();
 
-        // 1. Duplicate check (idempotencyKey -> urlHash -> contentHash)
+        // 1. Duplicate check (idempotencyKey -> urlHash -> contentHash) before reserving credits
         JobCaptureResponse duplicateResponse = transactionTemplate.execute(status -> {
             Optional<JobCaptureEntity> byKey = jobCaptureRepository.findByIdempotencyKey(resolvedIdempotencyKey);
             if (byKey.isPresent()) {
@@ -100,50 +109,87 @@ public class JobCaptureServiceImpl implements JobCaptureService {
             return duplicateResponse;
         }
 
-        // 2. Save new job posting + capture + saved job in DB
-        CaptureTxResult txResult = transactionTemplate.execute(status -> {
-            // quotaKey null rakha hai taaki existing JobCaptureMapper bina change kiye compile ho
-            JobPostingEntity newPosting = jobCaptureMapper.toPendingJobPostingEntity(
-                    request, canonicalUrl, urlHash, contentHash,
-                    sourceDomain, null, ExtractionStatus.PENDING
-            );
-            newPosting.setExtractionAttemptCount(1);
-            newPosting = jobPostingRepository.save(newPosting);
+        // 2. Reserve extraction credits using a compact key (< 100 chars)
+        boolean allowPaidCredits = !isExtensionTriggered(rawIdempotencyKey);
+        String shortHash = urlHash.substring(0, Math.min(SHORT_HASH_LENGTH, urlHash.length()));
+        String quotaKey = EXTRACTION_KEY_PREFIX + authenticatedUserId + ":" + shortHash + ":a1";
 
-            JobCaptureEntity newCapture = jobCaptureRepository.save(
-                    jobCaptureMapper.toJobCaptureEntity(
-                            request, authenticatedUserId, newPosting,
-                            rawTextHash, resolvedIdempotencyKey, ExtractionStatus.PENDING
-                    )
-            );
+        QuotaReservationResult quotaResult = billingServiceClient.consumeOrReserveQuota(
+                authenticatedUserId,
+                FEATURE_JOB_EXTRACTION,
+                quotaKey,
+                urlHash,
+                allowPaidCredits
+        );
 
-            Long savedJobId = null;
-            if (shouldSaveJob) {
-                SavedJobEntity savedJob = savedJobRepository.save(
-                        jobCaptureMapper.toSavedJobEntity(
-                                authenticatedUserId, newPosting, newCapture.getId(), SavedJobStatus.SAVED
+        // 3. Handle denied reservation
+        if (!quotaResult.allowed()) {
+            if (allowPaidCredits) {
+                throw new QuotaExceededException(
+                        quotaResult.message() != null
+                                ? quotaResult.message()
+                                : "Insufficient credits for job extraction"
+                );
+            }
+            return persistWaitingForCredits(
+                    request, authenticatedUserId, canonicalUrl, urlHash, contentHash,
+                    sourceDomain, rawTextHash, resolvedIdempotencyKey, shouldSaveJob
+            );
+        }
+
+        // 4. Save new job posting + capture + saved job in DB (release credit if DB save fails)
+        CaptureTxResult txResult;
+        try {
+            txResult = transactionTemplate.execute(status -> {
+                // Keep mapper call unchanged; set quotaReservationKey directly on entity
+                JobPostingEntity newPosting = jobCaptureMapper.toPendingJobPostingEntity(
+                        request, canonicalUrl, urlHash, contentHash,
+                        sourceDomain, null, ExtractionStatus.PENDING
+                );
+                newPosting.setQuotaReservationKey(quotaKey);
+                newPosting.setExtractionAttemptCount(1);
+                newPosting = jobPostingRepository.save(newPosting);
+
+                JobCaptureEntity newCapture = jobCaptureRepository.save(
+                        jobCaptureMapper.toJobCaptureEntity(
+                                request, authenticatedUserId, newPosting,
+                                rawTextHash, resolvedIdempotencyKey, ExtractionStatus.PENDING
                         )
                 );
-                savedJobId = savedJob.getId();
-            }
 
-            return new CaptureTxResult(
-                    jobCaptureMapper.toCaptureResponse(newCapture, newPosting, savedJobId, false),
-                    jobCaptureMapper.toExtractionRequestedEvent(newCapture, newPosting),
-                    newPosting.getId(),
-                    newCapture.getId(),
-                    savedJobId
-            );
-        });
+                Long savedJobId = null;
+                if (shouldSaveJob) {
+                    SavedJobEntity savedJob = savedJobRepository.save(
+                            jobCaptureMapper.toSavedJobEntity(
+                                    authenticatedUserId, newPosting, newCapture.getId(), SavedJobStatus.SAVED
+                            )
+                    );
+                    savedJobId = savedJob.getId();
+                }
+
+                return new CaptureTxResult(
+                        jobCaptureMapper.toCaptureResponse(newCapture, newPosting, savedJobId, false),
+                        jobCaptureMapper.toExtractionRequestedEvent(newCapture, newPosting),
+                        newPosting.getId(),
+                        newCapture.getId(),
+                        savedJobId
+                );
+            });
+        } catch (Exception dbEx) {
+            billingServiceClient.releaseOrRefundQuotaSilently(authenticatedUserId, quotaKey);
+            throw dbEx;
+        }
 
         if (txResult == null) {
+            billingServiceClient.releaseOrRefundQuotaSilently(authenticatedUserId, quotaKey);
             throw new IllegalStateException("Failed to save job capture");
         }
 
-        // 3. Publish Kafka event outside DB transaction; rollback DB rows if publish fails
+        // 5. Publish Kafka event outside DB transaction; release credit + rollback DB rows on publish failure
         try {
             jobEventPublisher.publishJobExtractionRequested(txResult.event());
         } catch (Exception ex) {
+            billingServiceClient.releaseOrRefundQuotaSilently(authenticatedUserId, quotaKey);
             deleteCapturedRecords(txResult.savedJobId(), txResult.captureId(), txResult.postingId());
             throw ex;
         }
@@ -197,17 +243,14 @@ public class JobCaptureServiceImpl implements JobCaptureService {
             throw new IllegalArgumentException("Valid jobPostingId is required");
         }
 
-        record ManualTxResult(
-                JobExtractionRequestedEventDTO event,
-                JobExtractionStatusResponse response,
-                Long captureId,
-                ExtractionStatus prevPostingStatus,
-                int prevAttempts,
-                String prevError,
-                ExtractionStatus prevCaptureStatus
+        record ManualPreflight(
+                boolean skip,
+                JobExtractionStatusResponse existingResponse,
+                int nextAttempt
         ) {}
 
-        ManualTxResult result = transactionTemplate.execute(status -> {
+        // 1. Verify ownership and status before reserving credits
+        ManualPreflight preflight = transactionTemplate.execute(status -> {
             JobPostingEntity posting = jobPostingRepository.findById(jobPostingId)
                     .orElseThrow(() -> new ResourceNotFoundException("Job posting not found with id: " + jobPostingId));
 
@@ -220,62 +263,166 @@ public class JobCaptureServiceImpl implements JobCaptureService {
             }
 
             if (isCompletedOrInFlight(posting.getExtractionStatus())) {
-                return new ManualTxResult(
-                        null, jobQueryMapper.toExtractionStatusResponse(posting),
-                        null, null, 0, null, null
-                );
+                return new ManualPreflight(true, jobQueryMapper.toExtractionStatusResponse(posting), 0);
             }
 
-            ExtractionStatus prevPostingStatus = posting.getExtractionStatus();
-            int prevAttempts = Optional.ofNullable(posting.getExtractionAttemptCount()).orElse(0);
-            String prevError = posting.getExtractionErrorMessage();
-
-            posting.setExtractionStatus(ExtractionStatus.PENDING);
-            posting.setExtractionAttemptCount(prevAttempts + 1);
-            posting.setExtractionErrorMessage(null);
-            posting = jobPostingRepository.save(posting);
-
-            JobCaptureEntity capture = jobCaptureRepository
-                    .findFirstByJobPostingIdOrderByCapturedAtDesc(jobPostingId)
-                    .orElseThrow(() -> new ResourceNotFoundException("Job capture not found for posting id: " + jobPostingId));
-
-            ExtractionStatus prevCaptureStatus = capture.getCaptureStatus();
-            capture.setCaptureStatus(ExtractionStatus.PENDING);
-            capture = jobCaptureRepository.save(capture);
-
-            return new ManualTxResult(
-                    jobCaptureMapper.toExtractionRequestedEvent(capture, posting),
-                    jobQueryMapper.toExtractionStatusResponse(posting),
-                    capture.getId(),
-                    prevPostingStatus,
-                    prevAttempts,
-                    prevError,
-                    prevCaptureStatus
-            );
+            int currentAttempts = Optional.ofNullable(posting.getExtractionAttemptCount()).orElse(0);
+            return new ManualPreflight(false, null, currentAttempts + 1);
         });
 
+        if (preflight == null) {
+            throw new IllegalStateException("Failed to inspect job posting for extraction: " + jobPostingId);
+        }
+        if (preflight.skip()) {
+            return preflight.existingResponse();
+        }
+
+        // 2. Reserve extraction credits
+        String quotaKey = EXTRACTION_KEY_PREFIX + authenticatedUserId + ":" + jobPostingId + ":a" + preflight.nextAttempt();
+        QuotaReservationResult quotaResult = billingServiceClient.consumeOrReserveQuota(
+                authenticatedUserId,
+                FEATURE_JOB_EXTRACTION,
+                quotaKey,
+                String.valueOf(jobPostingId),
+                true
+        );
+
+        if (!quotaResult.allowed()) {
+            throw new QuotaExceededException(
+                    quotaResult.message() != null
+                            ? quotaResult.message()
+                            : "Insufficient extraction quota or credits to trigger AI extraction"
+            );
+        }
+
+        record ManualTxResult(
+                boolean skippedDueToRace,
+                JobExtractionRequestedEventDTO event,
+                JobExtractionStatusResponse response,
+                Long captureId,
+                ExtractionStatus prevPostingStatus,
+                int prevAttempts,
+                String prevError,
+                String prevQuotaKey,
+                ExtractionStatus prevCaptureStatus
+        ) {}
+
+        ManualTxResult result;
+        try {
+            result = transactionTemplate.execute(status -> {
+                JobPostingEntity posting = jobPostingRepository.findById(jobPostingId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Job posting not found with id: " + jobPostingId));
+
+                if (isCompletedOrInFlight(posting.getExtractionStatus())) {
+                    return new ManualTxResult(
+                            true, null, jobQueryMapper.toExtractionStatusResponse(posting),
+                            null, null, 0, null, null, null
+                    );
+                }
+
+                ExtractionStatus prevPostingStatus = posting.getExtractionStatus();
+                int prevAttempts = Optional.ofNullable(posting.getExtractionAttemptCount()).orElse(0);
+                String prevError = posting.getExtractionErrorMessage();
+                String prevQuotaKey = posting.getQuotaReservationKey();
+
+                posting.setExtractionStatus(ExtractionStatus.PENDING);
+                posting.setExtractionAttemptCount(preflight.nextAttempt());
+                posting.setQuotaReservationKey(quotaKey);
+                posting.setExtractionErrorMessage(null);
+                posting = jobPostingRepository.save(posting);
+
+                JobCaptureEntity capture = jobCaptureRepository
+                        .findFirstByJobPostingIdOrderByCapturedAtDesc(jobPostingId)
+                        .orElseThrow(() -> new ResourceNotFoundException(
+                                "Job capture not found for posting id: " + jobPostingId
+                        ));
+
+                ExtractionStatus prevCaptureStatus = capture.getCaptureStatus();
+                capture.setCaptureStatus(ExtractionStatus.PENDING);
+                capture = jobCaptureRepository.save(capture);
+
+                return new ManualTxResult(
+                        false,
+                        jobCaptureMapper.toExtractionRequestedEvent(capture, posting),
+                        jobQueryMapper.toExtractionStatusResponse(posting),
+                        capture.getId(),
+                        prevPostingStatus,
+                        prevAttempts,
+                        prevError,
+                        prevQuotaKey,
+                        prevCaptureStatus
+                );
+            });
+        } catch (Exception ex) {
+            billingServiceClient.releaseOrRefundQuotaSilently(authenticatedUserId, quotaKey);
+            throw ex;
+        }
+
         if (result == null) {
+            billingServiceClient.releaseOrRefundQuotaSilently(authenticatedUserId, quotaKey);
             throw new IllegalStateException("Failed to trigger extraction for jobPostingId: " + jobPostingId);
         }
-        if (result.event() == null) {
+        if (result.skippedDueToRace()) {
+            billingServiceClient.releaseOrRefundQuotaSilently(authenticatedUserId, quotaKey);
             return result.response();
         }
 
         try {
             jobEventPublisher.publishJobExtractionRequested(result.event());
         } catch (Exception ex) {
+            billingServiceClient.releaseOrRefundQuotaSilently(authenticatedUserId, quotaKey);
             rollbackManualExtraction(
                     jobPostingId,
                     result.captureId(),
                     result.prevPostingStatus(),
                     result.prevAttempts(),
                     result.prevError(),
+                    result.prevQuotaKey(),
                     result.prevCaptureStatus()
             );
             throw ex;
         }
 
         return result.response();
+    }
+
+    private JobCaptureResponse persistWaitingForCredits(
+            JobCaptureRequest request,
+            Long authenticatedUserId,
+            String canonicalUrl,
+            String urlHash,
+            String contentHash,
+            String sourceDomain,
+            String rawTextHash,
+            String resolvedIdempotencyKey,
+            boolean shouldSaveJob
+    ) {
+        return transactionTemplate.execute(status -> {
+            JobPostingEntity waitingPosting = jobCaptureMapper.toPendingJobPostingEntity(
+                    request, canonicalUrl, urlHash, contentHash,
+                    sourceDomain, null, ExtractionStatus.WAITING_FOR_CREDITS
+            );
+            waitingPosting.setExtractionAttemptCount(0);
+            waitingPosting = jobPostingRepository.save(waitingPosting);
+
+            JobCaptureEntity newCapture = jobCaptureRepository.save(
+                    jobCaptureMapper.toJobCaptureEntity(
+                            request, authenticatedUserId, waitingPosting,
+                            rawTextHash, resolvedIdempotencyKey, ExtractionStatus.WAITING_FOR_CREDITS
+                    )
+            );
+
+            Long savedJobId = null;
+            if (shouldSaveJob) {
+                savedJobId = savedJobRepository.save(
+                        jobCaptureMapper.toSavedJobEntity(
+                                authenticatedUserId, waitingPosting, newCapture.getId(), SavedJobStatus.SAVED
+                        )
+                ).getId();
+            }
+
+            return jobCaptureMapper.toCaptureResponse(newCapture, waitingPosting, savedJobId, false);
+        });
     }
 
     private JobCaptureResponse handleDuplicate(
@@ -295,9 +442,7 @@ public class JobCaptureServiceImpl implements JobCaptureService {
                 ? existingPosting.getExtractionStatus()
                 : ExtractionStatus.PENDING;
 
-        // Duplicate capture: naya row mat banao, sirf attempt count badhao
-        // (Agar future mein strict network-retry idempotency chahiye ho toh explicit key par skip kar sakte ho)
-        int attempts = Optional.ofNullable(existingPosting.getExtractionAttemptCount()).orElse(0);
+        int attempts = Optional.of(existingPosting.getExtractionAttemptCount()).orElse(0);
         existingPosting.setExtractionAttemptCount(attempts + 1);
         JobPostingEntity posting = jobPostingRepository.save(existingPosting);
 
@@ -334,6 +479,14 @@ public class JobCaptureServiceImpl implements JobCaptureService {
         return jobCaptureMapper.toCaptureResponse(capture, posting, savedJobId, true);
     }
 
+    private boolean isExtensionTriggered(String rawIdempotencyKey) {
+        if (rawIdempotencyKey == null || rawIdempotencyKey.isBlank()) {
+            return true;
+        }
+        String normalizedKey = rawIdempotencyKey.trim().toLowerCase(Locale.ROOT);
+        return !normalizedKey.startsWith("manual") && !normalizedKey.startsWith("web");
+    }
+
     private boolean isCompletedOrInFlight(ExtractionStatus status) {
         return status == ExtractionStatus.COMPLETED
                 || status == ExtractionStatus.PENDING
@@ -365,6 +518,7 @@ public class JobCaptureServiceImpl implements JobCaptureService {
             ExtractionStatus prevPostingStatus,
             int prevAttempts,
             String prevError,
+            String prevQuotaKey,
             ExtractionStatus prevCaptureStatus
     ) {
         try {
@@ -373,6 +527,7 @@ public class JobCaptureServiceImpl implements JobCaptureService {
                     p.setExtractionStatus(prevPostingStatus);
                     p.setExtractionAttemptCount(prevAttempts);
                     p.setExtractionErrorMessage(prevError);
+                    p.setQuotaReservationKey(prevQuotaKey);
                     jobPostingRepository.save(p);
                 });
                 if (captureId != null) {
