@@ -1,9 +1,7 @@
 package com.applyflow.billing_service.repositories;
 
-import com.applyflow.billing_service.entities.MonthlyFreeCreditGrantEntity;
+import com.applyflow.billing_service.entities.ProcessedKafkaEventEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.stereotype.Repository;
 
-@Repository
-public interface ProcessedKafkaEventRepository extends JpaRepository<MonthlyFreeCreditGrantEntity,Long> {
+public interface ProcessedKafkaEventRepository extends JpaRepository<ProcessedKafkaEventEntity, String> {
 }
