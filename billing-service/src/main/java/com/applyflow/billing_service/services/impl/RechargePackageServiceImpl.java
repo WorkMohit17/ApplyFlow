@@ -2,6 +2,7 @@ package com.applyflow.billing_service.services.impl;
 
 import com.applyflow.billing_service.dtos.response.RechargePackageResponse;
 import com.applyflow.billing_service.entities.RechargePackages;
+import com.applyflow.billing_service.mappers.PaymentMapper;
 import com.applyflow.billing_service.repositories.RechargePackagesRepository;
 import com.applyflow.billing_service.services.RechargePackageService;
 import lombok.RequiredArgsConstructor;
@@ -16,14 +17,14 @@ import java.util.Locale;
 public class RechargePackageServiceImpl implements RechargePackageService {
 
     private final RechargePackagesRepository rechargePackagesRepository;
+    private final PaymentMapper paymentMapper;
 
     @Override
     @Transactional(readOnly = true)
     public List<RechargePackageResponse> getActivePackages() {
-        return rechargePackagesRepository.findAllByActiveTrueOrderByDisplayOrderAscIdAsc()
-                .stream()
-                .map(RechargePackageResponse::fromEntity)
-                .toList();
+        return paymentMapper.toPackageResponseList(
+                rechargePackagesRepository.findAllByActiveTrueOrderByDisplayOrderAscIdAsc()
+        );
     }
 
     @Override
@@ -34,7 +35,7 @@ public class RechargePackageServiceImpl implements RechargePackageService {
         }
         RechargePackages pkg = rechargePackagesRepository.findById(packageId)
                 .orElseThrow(() -> new IllegalArgumentException("Recharge package not found for id=" + packageId));
-        return RechargePackageResponse.fromEntity(pkg);
+        return paymentMapper.toPackageResponse(pkg);
     }
 
     @Override
@@ -46,6 +47,6 @@ public class RechargePackageServiceImpl implements RechargePackageService {
         String normalizedCode = packageCode.trim().toUpperCase(Locale.ROOT);
         RechargePackages pkg = rechargePackagesRepository.findByCode(normalizedCode)
                 .orElseThrow(() -> new IllegalArgumentException("Recharge package not found for code=" + normalizedCode));
-        return RechargePackageResponse.fromEntity(pkg);
+        return paymentMapper.toPackageResponse(pkg);
     }
 }

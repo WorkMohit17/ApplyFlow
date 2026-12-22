@@ -16,6 +16,7 @@ import com.applyflow.billing_service.exceptions.InsufficientCreditsException;
 import com.applyflow.billing_service.exceptions.ReservationNotFoundException;
 import com.applyflow.billing_service.exceptions.WalletClosedException;
 import com.applyflow.billing_service.exceptions.WalletNotFoundException;
+import com.applyflow.billing_service.mappers.WalletMapper;
 import com.applyflow.billing_service.repositories.MonthlyFreeCreditGrantRepository;
 import com.applyflow.billing_service.repositories.UserCreditWalletRepository;
 import com.applyflow.billing_service.repositories.WalletLedgerEntriesRepository;
@@ -49,6 +50,7 @@ public class CreditReservationServiceImpl implements CreditReservationService {
     private final MonthlyFreeCreditGrantRepository grantRepository;
     private final WalletLedgerEntriesRepository ledgerRepository;
     private final BillingProperties billingProperties;
+    private final WalletMapper walletMapper;
     private final TransactionTemplate transactionTemplate;
 
     private record ReservationRef(Long userId, String reservationKey) {
@@ -90,14 +92,7 @@ public class CreditReservationServiceImpl implements CreditReservationService {
                     existingPurchasedHeld += Math.abs(entry.getAmount());
                 }
             }
-            return ReserveCreditsResponse.builder()
-                    .quotaReservationKey(key)
-                    .reserved(true)
-                    .freeHeld(existingFreeHeld)
-                    .purchasedHeld(existingPurchasedHeld)
-                    .availableCreditsAfter(wallet.getAvailableCredits())
-                    .reservedCreditsAfter(wallet.getReservedCredits())
-                    .build();
+            return walletMapper.toReserveCreditsResponse(key, existingFreeHeld, existingPurchasedHeld, wallet);
         }
 
         // Server-side feature cost is authoritative for billed AI features
@@ -109,14 +104,7 @@ public class CreditReservationServiceImpl implements CreditReservationService {
             throw new IllegalArgumentException("Credit amount cannot be negative");
         }
         if (requiredCredits == 0L) {
-            return ReserveCreditsResponse.builder()
-                    .quotaReservationKey(key)
-                    .reserved(true)
-                    .freeHeld(0L)
-                    .purchasedHeld(0L)
-                    .availableCreditsAfter(wallet.getAvailableCredits())
-                    .reservedCreditsAfter(wallet.getReservedCredits())
-                    .build();
+            return walletMapper.toReserveCreditsResponse(key, 0L, 0L, wallet);
         }
 
         long openFreeHeld = ledgerRepository.sumOpenReservedByUserIdAndBucket(
@@ -169,14 +157,7 @@ public class CreditReservationServiceImpl implements CreditReservationService {
         log.info("Reserved credits userId={} key={} feature={} freeHeld={} purchasedHeld={}",
                 wallet.getUserId(), key, request.getFeatureType(), freeToHold, purchasedToHold);
 
-        return ReserveCreditsResponse.builder()
-                .quotaReservationKey(key)
-                .reserved(true)
-                .freeHeld(freeToHold)
-                .purchasedHeld(purchasedToHold)
-                .availableCreditsAfter(wallet.getAvailableCredits())
-                .reservedCreditsAfter(wallet.getReservedCredits())
-                .build();
+        return walletMapper.toReserveCreditsResponse(key, freeToHold, purchasedToHold, wallet);
     }
 
     @Override
@@ -217,21 +198,20 @@ public class CreditReservationServiceImpl implements CreditReservationService {
                 wallet.setPurchasedCredits(Math.max(0L, wallet.getPurchasedCredits() - hold));
             }
 
-            WalletLedgerEntries captureEntry = new WalletLedgerEntries();
-            captureEntry.setIdempotencyKey(captureKey);
-            captureEntry.setWallet(wallet);
-            captureEntry.setEntryType(WalletEntryType.CAPTURE);
-            captureEntry.setCreditBucket(reserveEntry.getCreditBucket());
-            captureEntry.setFeatureType(reserveEntry.getFeatureType());
-            captureEntry.setAmount(-hold);
-            captureEntry.setFreeBalanceAfter(wallet.getMonthlyFreeCredits());
-            captureEntry.setPurchasedBalanceAfter(wallet.getPurchasedCredits());
-            captureEntry.setReservedBalanceAfter(wallet.getReservedCredits());
-            captureEntry.setReferenceType(BillingReferenceType.AI_TASK);
-            captureEntry.setReferenceId(referenceId != null ? referenceId : reserveEntry.getReferenceId());
-            captureEntry.setReservedEntryId(reserveEntry.getId());
-            captureEntry.setDescription("Captured " + hold + " credits for " + reserveEntry.getFeatureType());
-            captureEntry.setCreatedAt(now);
+            WalletLedgerEntries captureEntry = walletMapper.toLedgerEntry(
+                    wallet,
+                    captureKey,
+                    WalletEntryType.CAPTURE,
+                    reserveEntry.getCreditBucket(),
+                    reserveEntry.getFeatureType(),
+                    -hold,
+                    wallet.getReservedCredits(),
+                    BillingReferenceType.AI_TASK,
+                    referenceId != null ? referenceId : reserveEntry.getReferenceId(),
+                    reserveEntry.getId(),
+                    "Captured " + hold + " credits for " + reserveEntry.getFeatureType(),
+                    now
+            );
             ledgerRepository.save(captureEntry);
             changed = true;
         }
@@ -276,25 +256,24 @@ public class CreditReservationServiceImpl implements CreditReservationService {
                 releasedFreeCredits = true;
             }
 
-            WalletLedgerEntries releaseEntry = new WalletLedgerEntries();
-            releaseEntry.setIdempotencyKey(releaseKey);
-            releaseEntry.setWallet(wallet);
-            releaseEntry.setEntryType(WalletEntryType.RELEASE);
-            releaseEntry.setCreditBucket(reserveEntry.getCreditBucket());
-            releaseEntry.setFeatureType(reserveEntry.getFeatureType());
-            releaseEntry.setAmount(hold);
-            releaseEntry.setFreeBalanceAfter(wallet.getMonthlyFreeCredits());
-            releaseEntry.setPurchasedBalanceAfter(wallet.getPurchasedCredits());
-            releaseEntry.setReservedBalanceAfter(wallet.getReservedCredits());
-            releaseEntry.setReferenceType(BillingReferenceType.AI_TASK);
-            releaseEntry.setReferenceId(reserveEntry.getReferenceId());
-            releaseEntry.setReservedEntryId(reserveEntry.getId());
-            releaseEntry.setDescription(
-                    (reason != null && !reason.isBlank())
-                            ? "Released " + hold + " credits: " + reason.trim()
-                            : "Released " + hold + " credits for " + reserveEntry.getFeatureType()
+            String description = (reason != null && !reason.isBlank())
+                    ? "Released " + hold + " credits: " + reason.trim()
+                    : "Released " + hold + " credits for " + reserveEntry.getFeatureType();
+
+            WalletLedgerEntries releaseEntry = walletMapper.toLedgerEntry(
+                    wallet,
+                    releaseKey,
+                    WalletEntryType.RELEASE,
+                    reserveEntry.getCreditBucket(),
+                    reserveEntry.getFeatureType(),
+                    hold,
+                    wallet.getReservedCredits(),
+                    BillingReferenceType.AI_TASK,
+                    reserveEntry.getReferenceId(),
+                    reserveEntry.getId(),
+                    description,
+                    now
             );
-            releaseEntry.setCreatedAt(now);
             ledgerRepository.save(releaseEntry);
             changed = true;
         }
@@ -349,20 +328,20 @@ public class CreditReservationServiceImpl implements CreditReservationService {
             String description,
             LocalDateTime now
     ) {
-        WalletLedgerEntries entry = new WalletLedgerEntries();
-        entry.setIdempotencyKey(idempotencyKey);
-        entry.setWallet(wallet);
-        entry.setEntryType(WalletEntryType.RESERVE);
-        entry.setCreditBucket(bucket);
-        entry.setFeatureType(featureType);
-        entry.setAmount(-hold);
-        entry.setFreeBalanceAfter(wallet.getMonthlyFreeCredits());
-        entry.setPurchasedBalanceAfter(wallet.getPurchasedCredits());
-        entry.setReservedBalanceAfter(reservedBalanceAfter);
-        entry.setReferenceType(BillingReferenceType.AI_TASK);
-        entry.setReferenceId(referenceId);
-        entry.setDescription(description);
-        entry.setCreatedAt(now);
+        WalletLedgerEntries entry = walletMapper.toLedgerEntry(
+                wallet,
+                idempotencyKey,
+                WalletEntryType.RESERVE,
+                bucket,
+                featureType,
+                -hold,
+                reservedBalanceAfter,
+                BillingReferenceType.AI_TASK,
+                referenceId,
+                null,
+                description,
+                now
+        );
         ledgerRepository.save(entry);
     }
 
@@ -451,22 +430,24 @@ public class CreditReservationServiceImpl implements CreditReservationService {
             wallet.setTotalDebits(wallet.getTotalDebits() + toExpire);
             walletRepository.save(wallet);
 
-            WalletLedgerEntries entry = new WalletLedgerEntries();
-            entry.setIdempotencyKey(idempotencyKey);
-            entry.setWallet(wallet);
-            entry.setEntryType(WalletEntryType.MONTHLY_FREE_EXPIRED);
-            entry.setCreditBucket(CreditBucket.MONTHLY_FREE);
-            entry.setFeatureType(AiFeatureType.NONE);
-            entry.setAmount(-toExpire);
-            entry.setFreeBalanceAfter(wallet.getMonthlyFreeCredits());
-            entry.setPurchasedBalanceAfter(wallet.getPurchasedCredits());
-            entry.setReservedBalanceAfter(wallet.getReservedCredits());
-            entry.setReferenceType(BillingReferenceType.MONTHLY_GRANT);
-            entry.setReferenceId(grant.getId());
-            entry.setDescription(walletClosed
+            String description = walletClosed
                     ? "Expired released free credits on closed wallet"
-                    : "Expired released free credits for period " + YearMonth.from(grant.getBillingPeriod()));
-            entry.setCreatedAt(now);
+                    : "Expired released free credits for period " + YearMonth.from(grant.getBillingPeriod());
+
+            WalletLedgerEntries entry = walletMapper.toLedgerEntry(
+                    wallet,
+                    idempotencyKey,
+                    WalletEntryType.MONTHLY_FREE_EXPIRED,
+                    CreditBucket.MONTHLY_FREE,
+                    AiFeatureType.NONE,
+                    -toExpire,
+                    wallet.getReservedCredits(),
+                    BillingReferenceType.MONTHLY_GRANT,
+                    grant.getId(),
+                    null,
+                    description,
+                    now
+            );
             ledgerRepository.save(entry);
         }
     }

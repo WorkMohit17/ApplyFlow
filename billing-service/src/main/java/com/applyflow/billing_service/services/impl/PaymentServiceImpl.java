@@ -21,6 +21,8 @@ import com.applyflow.billing_service.exceptions.InvalidPaymentSignatureException
 import com.applyflow.billing_service.exceptions.PaymentOrderNotFoundException;
 import com.applyflow.billing_service.exceptions.WalletClosedException;
 import com.applyflow.billing_service.exceptions.WalletNotFoundException;
+import com.applyflow.billing_service.mappers.PaymentMapper;
+import com.applyflow.billing_service.mappers.WalletMapper;
 import com.applyflow.billing_service.repositories.PaymentOrderRepository;
 import com.applyflow.billing_service.repositories.RechargePackagesRepository;
 import com.applyflow.billing_service.repositories.UserCreditWalletRepository;
@@ -67,6 +69,8 @@ public class PaymentServiceImpl implements PaymentService {
     private final UserCreditWalletRepository walletRepository;
     private final WalletLedgerEntriesRepository ledgerRepository;
     private final BillingProperties billingProperties;
+    private final PaymentMapper paymentMapper;
+    private final WalletMapper walletMapper;
     private final TransactionTemplate transactionTemplate;
     private final JsonMapper jsonMapper;
     private final RestClient razorpayRestClient;
@@ -77,6 +81,8 @@ public class PaymentServiceImpl implements PaymentService {
             UserCreditWalletRepository walletRepository,
             WalletLedgerEntriesRepository ledgerRepository,
             BillingProperties billingProperties,
+            PaymentMapper paymentMapper,
+            WalletMapper walletMapper,
             TransactionTemplate transactionTemplate,
             JsonMapper jsonMapper
     ) {
@@ -85,6 +91,8 @@ public class PaymentServiceImpl implements PaymentService {
         this.walletRepository = walletRepository;
         this.ledgerRepository = ledgerRepository;
         this.billingProperties = billingProperties;
+        this.paymentMapper = paymentMapper;
+        this.walletMapper = walletMapper;
         this.transactionTemplate = transactionTemplate;
         this.jsonMapper = jsonMapper;
         this.razorpayRestClient = RestClient.builder()
@@ -117,22 +125,10 @@ public class PaymentServiceImpl implements PaymentService {
 
         // Razorpay receipt max length is 40 chars (29 chars here)
         String receiptId = "rcpt_" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
-        int creditsToGrant = pkg.getTotalCredits();
 
-        PaymentOrderEntity initiatedOrder = transactionTemplate.execute(status -> {
-            PaymentOrderEntity order = new PaymentOrderEntity();
-            order.setReceiptId(receiptId);
-            order.setUserId(userId);
-            order.setRechargePackage(pkg);
-            order.setPackageTier(pkg.getTier());
-            order.setPackageName(pkg.getName());
-            order.setCreditsToGrant(creditsToGrant);
-            order.setCreditsIssued(false);
-            order.setAmount(pkg.getPrice());
-            order.setCurrency(pkg.getCurrency());
-            order.setStatus(PaymentOrderStatus.INITIATED);
-            return paymentOrderRepository.save(order);
-        });
+        PaymentOrderEntity initiatedOrder = transactionTemplate.execute(status ->
+                paymentOrderRepository.save(paymentMapper.toInitiatedOrderEntity(userId, pkg, receiptId))
+        );
 
         if (initiatedOrder == null) {
             throw new IllegalStateException("Failed to initialize payment order");
@@ -155,26 +151,24 @@ public class PaymentServiceImpl implements PaymentService {
             throw ex;
         }
 
-        transactionTemplate.executeWithoutResult(status -> {
+        PaymentOrderEntity pendingOrder = transactionTemplate.execute(status -> {
             PaymentOrderEntity order = paymentOrderRepository.findById(initiatedOrder.getId())
-                    .orElseThrow(() -> new PaymentOrderNotFoundException("Payment order not found for id=" + initiatedOrder.getId()));
+                    .orElseThrow(() -> new PaymentOrderNotFoundException(
+                            "Payment order not found for id=" + initiatedOrder.getId()
+                    ));
             order.setRazorpayOrderId(razorpayOrderId);
             order.setStatus(PaymentOrderStatus.PENDING);
-            paymentOrderRepository.save(order);
+            return paymentOrderRepository.save(order);
         });
 
-        log.info("Created Razorpay order razorpayOrderId={} orderId={} userId={} packageCode={}",
-                razorpayOrderId, initiatedOrder.getId(), userId, pkg.getCode());
+        if (pendingOrder == null) {
+            throw new IllegalStateException("Failed to update payment order with Razorpay order id");
+        }
 
-        return CreatePaymentOrderResponse.builder()
-                .orderId(initiatedOrder.getId())
-                .razorpayOrderId(razorpayOrderId)
-                .amountInSubunits(amountInSubunits)
-                .currency(pkg.getCurrency())
-                .keyId(keyId)
-                .packageName(pkg.getName())
-                .creditsToGrant(creditsToGrant)
-                .build();
+        log.info("Created Razorpay order razorpayOrderId={} orderId={} userId={} packageCode={}",
+                pendingOrder.getRazorpayOrderId(), pendingOrder.getId(), userId, pkg.getCode());
+
+        return paymentMapper.toCreatePaymentOrderResponse(pendingOrder, amountInSubunits, keyId);
     }
 
     @Override
@@ -194,12 +188,12 @@ public class PaymentServiceImpl implements PaymentService {
 
             // Always sign against the DB-stored order_id, never trusting client input alone
             String payloadToSign = order.getRazorpayOrderId() + "|" + request.getRazorpayPaymentId().trim();
-            if (isSignatureValid(payloadToSign, request.getRazorpaySignature(), keySecret)) {
+            if (!isSignatureValid(payloadToSign, request.getRazorpaySignature(), keySecret)) {
                 throw new InvalidPaymentSignatureException("Invalid Razorpay payment signature");
             }
 
             if (order.isCreditsIssued() && order.getStatus() == PaymentOrderStatus.SUCCESS) {
-                return toPaymentOrderResponse(order);
+                return paymentMapper.toPaymentOrderResponse(order);
             }
 
             issueCreditsForCapturedOrder(
@@ -208,7 +202,7 @@ public class PaymentServiceImpl implements PaymentService {
                     request.getRazorpaySignature().trim(),
                     LocalDateTime.now()
             );
-            return toPaymentOrderResponse(order);
+            return paymentMapper.toPaymentOrderResponse(order);
         });
     }
 
@@ -223,7 +217,7 @@ public class PaymentServiceImpl implements PaymentService {
         }
 
         // Verify raw JSON bytes/string before parsing
-        if (isSignatureValid(rawPayload, signatureHeader, webhookSecret)) {
+        if (!isSignatureValid(rawPayload, signatureHeader, webhookSecret)) {
             throw new InvalidPaymentSignatureException("Invalid Razorpay webhook signature");
         }
 
@@ -250,7 +244,7 @@ public class PaymentServiceImpl implements PaymentService {
                     razorpayOrderId = readTextOrNull(orderEntity, "id");
                 }
                 String razorpayPaymentId = readTextOrNull(paymentEntity, "id");
-                Long paidSubunits = readLongOrNull(paymentEntity);
+                Long paidSubunits = readLongOrNull(paymentEntity, "amount");
                 processWebhookCaptured(razorpayOrderId, razorpayPaymentId, paidSubunits, eventId);
             }
             case "payment.failed" -> {
@@ -272,17 +266,16 @@ public class PaymentServiceImpl implements PaymentService {
         }
         PaymentOrderEntity order = paymentOrderRepository.findByIdAndUserId(orderId, userId)
                 .orElseThrow(() -> new PaymentOrderNotFoundException("Payment order not found for id=" + orderId));
-        return toPaymentOrderResponse(order);
+        return paymentMapper.toPaymentOrderResponse(order);
     }
 
     @Override
     @Transactional(readOnly = true)
     public PageResponse<PaymentOrderResponse> getPaymentHistory(Long userId, Pageable pageable) {
         validateUserId(userId);
-        Page<PaymentOrderResponse> page = paymentOrderRepository
-                .findByUserIdOrderByCreatedAtDescIdDesc(userId, pageable)
-                .map(this::toPaymentOrderResponse);
-        return PageResponse.fromPage(page);
+        Page<PaymentOrderEntity> page = paymentOrderRepository
+                .findByUserIdOrderByCreatedAtDescIdDesc(userId, pageable);
+        return paymentMapper.toPagedPaymentOrderResponse(page);
     }
 
     private void processWebhookCaptured(
@@ -338,7 +331,7 @@ public class PaymentServiceImpl implements PaymentService {
                 if (order.getRazorpayPaymentId() == null && !isBlank(razorpayPaymentId)) {
                     order.setRazorpayPaymentId(razorpayPaymentId);
                 }
-                order.setFailureReason(truncate(errorDescription));
+                order.setFailureReason(truncate(errorDescription, 500));
                 paymentOrderRepository.save(order);
                 log.info("Marked payment order FAILED razorpayOrderId={} eventId={}", razorpayOrderId, eventId);
             }
@@ -385,20 +378,20 @@ public class PaymentServiceImpl implements PaymentService {
         order.setCapturedAt(now);
         paymentOrderRepository.save(order);
 
-        WalletLedgerEntries entry = new WalletLedgerEntries();
-        entry.setIdempotencyKey(idempotencyKey);
-        entry.setWallet(wallet);
-        entry.setEntryType(WalletEntryType.RECHARGE_CREDIT);
-        entry.setCreditBucket(CreditBucket.PURCHASED);
-        entry.setFeatureType(AiFeatureType.NONE);
-        entry.setAmount(creditsToGrant);
-        entry.setFreeBalanceAfter(wallet.getMonthlyFreeCredits());
-        entry.setPurchasedBalanceAfter(wallet.getPurchasedCredits());
-        entry.setReservedBalanceAfter(wallet.getReservedCredits());
-        entry.setReferenceType(BillingReferenceType.PAYMENT_ORDER);
-        entry.setReferenceId(order.getId());
-        entry.setDescription("Purchased " + order.getPackageName() + " (" + creditsToGrant + " credits)");
-        entry.setCreatedAt(now);
+        WalletLedgerEntries entry = walletMapper.toLedgerEntry(
+                wallet,
+                idempotencyKey,
+                WalletEntryType.RECHARGE_CREDIT,
+                CreditBucket.PURCHASED,
+                AiFeatureType.NONE,
+                creditsToGrant,
+                wallet.getReservedCredits(),
+                BillingReferenceType.PAYMENT_ORDER,
+                order.getId(),
+                null,
+                "Purchased " + order.getPackageName() + " (" + creditsToGrant + " credits)",
+                now
+        );
         ledgerRepository.save(entry);
 
         log.info("Issued {} purchased credits for orderId={} userId={} paymentId={}",
@@ -452,7 +445,7 @@ public class PaymentServiceImpl implements PaymentService {
             transactionTemplate.executeWithoutResult(status ->
                     paymentOrderRepository.findById(orderId).ifPresent(order -> {
                         order.setStatus(PaymentOrderStatus.FAILED);
-                        order.setFailureReason(truncate(failureReason));
+                        order.setFailureReason(truncate(failureReason, 500));
                         paymentOrderRepository.save(order);
                     })
             );
@@ -482,11 +475,11 @@ public class PaymentServiceImpl implements PaymentService {
 
     private boolean isSignatureValid(String payload, String providedSignature, String secret) {
         if (isBlank(providedSignature)) {
-            return true;
+            return false;
         }
         String expectedHex = computeHmacSha256Hex(payload, secret);
         String actualHex = providedSignature.trim().toLowerCase(Locale.ROOT);
-        return !MessageDigest.isEqual(
+        return MessageDigest.isEqual(
                 expectedHex.getBytes(StandardCharsets.UTF_8),
                 actualHex.getBytes(StandardCharsets.UTF_8)
         );
@@ -508,27 +501,6 @@ public class PaymentServiceImpl implements PaymentService {
         return amount.movePointRight(fractionDigits).longValueExact();
     }
 
-    private PaymentOrderResponse toPaymentOrderResponse(PaymentOrderEntity order) {
-        return PaymentOrderResponse.builder()
-                .id(order.getId())
-                .receiptId(order.getReceiptId())
-                .razorpayOrderId(order.getRazorpayOrderId())
-                .razorpayPaymentId(order.getRazorpayPaymentId())
-                .packageId(order.getRechargePackage() != null ? order.getRechargePackage().getId() : null)
-                .packageTier(order.getPackageTier())
-                .packageName(order.getPackageName())
-                .creditsToGrant(order.getCreditsToGrant())
-                .creditsIssued(order.isCreditsIssued())
-                .amount(order.getAmount())
-                .currency(order.getCurrency())
-                .status(order.getStatus())
-                .failureReason(order.getFailureReason())
-                .capturedAt(order.getCapturedAt())
-                .createdAt(order.getCreatedAt())
-                .updatedAt(order.getUpdatedAt())
-                .build();
-    }
-
     private String readTextOrNull(JsonNode parent, String field) {
         if (parent == null || parent.isMissingNode()) {
             return null;
@@ -541,11 +513,11 @@ public class PaymentServiceImpl implements PaymentService {
         return value.isBlank() ? null : value.trim();
     }
 
-    private Long readLongOrNull(JsonNode parent) {
+    private Long readLongOrNull(JsonNode parent, String field) {
         if (parent == null || parent.isMissingNode()) {
             return null;
         }
-        JsonNode node = parent.path("amount");
+        JsonNode node = parent.path(field);
         if (!node.isNumber()) {
             return null;
         }
@@ -559,11 +531,11 @@ public class PaymentServiceImpl implements PaymentService {
         return value.trim();
     }
 
-    private String truncate(String value) {
-        if (value == null || value.length() <= 500) {
+    private String truncate(String value, int maxLen) {
+        if (value == null || value.length() <= maxLen) {
             return value;
         }
-        return value.substring(0, 500);
+        return value.substring(0, maxLen);
     }
 
     private void validateUserId(Long userId) {

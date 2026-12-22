@@ -9,7 +9,6 @@ import com.applyflow.billing_service.dtos.response.PageResponse;
 import com.applyflow.billing_service.dtos.response.WalletBalanceResponse;
 import com.applyflow.billing_service.dtos.response.WalletTransactionResponse;
 import com.applyflow.billing_service.entities.MonthlyFreeCreditGrantEntity;
-import com.applyflow.billing_service.entities.ProcessedKafkaEventEntity;
 import com.applyflow.billing_service.entities.UserCreditWalletEntity;
 import com.applyflow.billing_service.entities.WalletLedgerEntries;
 import com.applyflow.billing_service.enums.AiFeatureType;
@@ -20,6 +19,7 @@ import com.applyflow.billing_service.enums.WalletEntryType;
 import com.applyflow.billing_service.enums.WalletStatus;
 import com.applyflow.billing_service.exceptions.WalletClosedException;
 import com.applyflow.billing_service.exceptions.WalletNotFoundException;
+import com.applyflow.billing_service.mappers.WalletMapper;
 import com.applyflow.billing_service.repositories.MonthlyFreeCreditGrantRepository;
 import com.applyflow.billing_service.repositories.ProcessedKafkaEventRepository;
 import com.applyflow.billing_service.repositories.UserCreditWalletRepository;
@@ -49,6 +49,7 @@ public class WalletServiceImpl implements WalletService {
     private final WalletLedgerEntriesRepository ledgerRepository;
     private final ProcessedKafkaEventRepository processedKafkaEventRepository;
     private final BillingProperties billingProperties;
+    private final WalletMapper walletMapper;
     private final TransactionTemplate transactionTemplate;
 
     @Override
@@ -58,14 +59,7 @@ public class WalletServiceImpl implements WalletService {
         UserCreditWalletEntity wallet = walletRepository.findById(userId)
                 .orElseThrow(() -> new WalletNotFoundException("Credit wallet not found for userId=" + userId));
 
-        return WalletBalanceResponse.builder()
-                .monthlyFreeCredits(wallet.getMonthlyFreeCredits())
-                .purchasedCredits(wallet.getPurchasedCredits())
-                .totalAvailableCredits(wallet.getAvailableCredits())
-                .reservedCredits(wallet.getReservedCredits())
-                .status(wallet.getStatus())
-                .lastFreeGrantPeriod(wallet.getLastFreeGrantPeriod())
-                .build();
+        return walletMapper.toBalanceResponse(wallet);
     }
 
     @Override
@@ -76,11 +70,10 @@ public class WalletServiceImpl implements WalletService {
             throw new WalletNotFoundException("Credit wallet not found for userId=" + userId);
         }
 
-        Page<WalletTransactionResponse> page = ledgerRepository
-                .findByWalletUserIdOrderByCreatedAtDescIdDesc(userId, pageable)
-                .map(this::toTransactionResponse);
+        Page<WalletLedgerEntries> page = ledgerRepository
+                .findByWalletUserIdOrderByCreatedAtDescIdDesc(userId, pageable);
 
-        return PageResponse.fromPage(page);
+        return walletMapper.toPagedTransactionResponse(page);
     }
 
     @Override
@@ -220,24 +213,18 @@ public class WalletServiceImpl implements WalletService {
     }
 
     private UserCreditWalletEntity createNewWallet(Long userId, WalletStatus status) {
-        UserCreditWalletEntity wallet = new UserCreditWalletEntity();
-        wallet.setUserId(userId);
-        wallet.setMonthlyFreeCredits(0L);
-        wallet.setPurchasedCredits(0L);
-        wallet.setReservedCredits(0L);
-        wallet.setTotalCredits(0L);
-        wallet.setTotalDebits(0L);
-        wallet.setCurrency(billingProperties.getDefaultCurrency());
-        wallet.setStatus(status);
+        UserCreditWalletEntity wallet = walletMapper.toNewWalletEntity(
+                userId,
+                billingProperties.getDefaultCurrency(),
+                status
+        );
         return walletRepository.saveAndFlush(wallet);
     }
 
     private void recordProcessedEvent(String eventId, String topic, LocalDateTime now) {
-        ProcessedKafkaEventEntity processed = new ProcessedKafkaEventEntity();
-        processed.setEventId(eventId.trim());
-        processed.setTopic(topic);
-        processed.setProcessedAt(now);
-        processedKafkaEventRepository.saveAndFlush(processed);
+        processedKafkaEventRepository.saveAndFlush(
+                walletMapper.toProcessedEventEntity(eventId, topic, now)
+        );
     }
 
     private void grantMonthlyFreeCreditsIfEligible(
@@ -259,15 +246,12 @@ public class WalletServiceImpl implements WalletService {
             return;
         }
 
-        MonthlyFreeCreditGrantEntity grant = new MonthlyFreeCreditGrantEntity();
-        grant.setWallet(wallet);
-        grant.setBillingPeriod(billingPeriod);
-        grant.setCreditsGranted(freeCredits);
-        grant.setCreditsUsed(0);
-        grant.setCreditsExpired(0);
-        grant.setStatus(GrantStatus.ACTIVE);
-        grant.setGrantedAt(now);
-        grant.setExpiresAt(billingPeriod.plusMonths(1).atStartOfDay());
+        MonthlyFreeCreditGrantEntity grant = walletMapper.toMonthlyGrantEntity(
+                wallet,
+                billingPeriod,
+                freeCredits,
+                now
+        );
         MonthlyFreeCreditGrantEntity savedGrant = grantRepository.saveAndFlush(grant);
 
         wallet.setMonthlyFreeCredits(wallet.getMonthlyFreeCredits() + freeCredits);
@@ -275,20 +259,20 @@ public class WalletServiceImpl implements WalletService {
         wallet.setLastFreeGrantPeriod(billingPeriod);
         walletRepository.save(wallet);
 
-        WalletLedgerEntries entry = new WalletLedgerEntries();
-        entry.setIdempotencyKey(idempotencyKey);
-        entry.setWallet(wallet);
-        entry.setEntryType(WalletEntryType.MONTHLY_FREE_GRANT);
-        entry.setCreditBucket(CreditBucket.MONTHLY_FREE);
-        entry.setFeatureType(AiFeatureType.NONE);
-        entry.setAmount(freeCredits);
-        entry.setFreeBalanceAfter(wallet.getMonthlyFreeCredits());
-        entry.setPurchasedBalanceAfter(wallet.getPurchasedCredits());
-        entry.setReservedBalanceAfter(wallet.getReservedCredits());
-        entry.setReferenceType(BillingReferenceType.MONTHLY_GRANT);
-        entry.setReferenceId(savedGrant.getId());
-        entry.setDescription("Monthly free credit grant for " + yearMonth);
-        entry.setCreatedAt(now);
+        WalletLedgerEntries entry = walletMapper.toLedgerEntry(
+                wallet,
+                idempotencyKey,
+                WalletEntryType.MONTHLY_FREE_GRANT,
+                CreditBucket.MONTHLY_FREE,
+                AiFeatureType.NONE,
+                freeCredits,
+                wallet.getReservedCredits(),
+                BillingReferenceType.MONTHLY_GRANT,
+                savedGrant.getId(),
+                null,
+                "Monthly free credit grant for " + yearMonth,
+                now
+        );
         ledgerRepository.save(entry);
     }
 
@@ -335,39 +319,22 @@ public class WalletServiceImpl implements WalletService {
         wallet.setTotalDebits(wallet.getTotalDebits() + toExpire);
         walletRepository.save(wallet);
 
-        WalletLedgerEntries entry = new WalletLedgerEntries();
-        entry.setIdempotencyKey(idempotencyKey);
-        entry.setWallet(wallet);
-        entry.setEntryType(WalletEntryType.MONTHLY_FREE_EXPIRED);
-        entry.setCreditBucket(CreditBucket.MONTHLY_FREE);
-        entry.setFeatureType(AiFeatureType.NONE);
-        entry.setAmount(-toExpire);
-        entry.setFreeBalanceAfter(wallet.getMonthlyFreeCredits());
-        entry.setPurchasedBalanceAfter(wallet.getPurchasedCredits());
-        entry.setReservedBalanceAfter(wallet.getReservedCredits());
-        entry.setReferenceType(BillingReferenceType.MONTHLY_GRANT);
-        entry.setReferenceId(grant.getId());
-        entry.setDescription(description);
-        entry.setCreatedAt(now);
+        WalletLedgerEntries entry = walletMapper.toLedgerEntry(
+                wallet,
+                idempotencyKey,
+                WalletEntryType.MONTHLY_FREE_EXPIRED,
+                CreditBucket.MONTHLY_FREE,
+                AiFeatureType.NONE,
+                -toExpire,
+                wallet.getReservedCredits(),
+                BillingReferenceType.MONTHLY_GRANT,
+                grant.getId(),
+                null,
+                description,
+                now
+        );
         ledgerRepository.save(entry);
         return true;
-    }
-
-    private WalletTransactionResponse toTransactionResponse(WalletLedgerEntries entry) {
-        return WalletTransactionResponse.builder()
-                .id(entry.getId())
-                .entryType(entry.getEntryType())
-                .creditBucket(entry.getCreditBucket())
-                .featureType(entry.getFeatureType())
-                .amount(entry.getAmount())
-                .freeBalanceAfter(entry.getFreeBalanceAfter())
-                .purchasedBalanceAfter(entry.getPurchasedBalanceAfter())
-                .reservedBalanceAfter(entry.getReservedBalanceAfter())
-                .referenceType(entry.getReferenceType())
-                .referenceId(entry.getReferenceId())
-                .description(entry.getDescription())
-                .createdAt(entry.getCreatedAt())
-                .build();
     }
 
     private void validateUserId(Long userId) {
