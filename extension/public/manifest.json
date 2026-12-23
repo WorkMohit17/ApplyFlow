@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "ApplyFlow",
+  "version": "0.1.0",
+  "description": "Your job search, organized. Save jobs from across the web, analyze how well they match your resume, and manage all your applications in one place.",
+  "icons": {
+    "16": "assets/logo.png",
+    "32": "assets/logo.png",
+    "48": "assets/logo.png",
+    "128": "assets/logo.png"
+  },
+  "action": {
+    "default_popup": "index.html",
+    "default_icon": {
+      "16": "assets/logo.png",
+      "32": "assets/logo.png",
+      "48": "assets/logo.png",
+      "128": "assets/logo.png"
+    },
+    "default_title": "ApplyFlow"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": [
+    "contextMenus",
+    "storage",
+    "activeTab",
+    "scripting",
+    "alarms"
+  ],
+  "host_permissions": [
+    "http://localhost:8080/*"
+  ]
+}
