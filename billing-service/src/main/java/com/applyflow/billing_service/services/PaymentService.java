@@ -11,7 +11,10 @@ public interface PaymentService {
 
     CreatePaymentOrderResponse createPaymentOrder(Long userId, CreatePaymentOrderRequest request);
     PaymentOrderResponse verifyPayment(Long userId, VerifyPaymentRequest request);
+    PaymentOrderResponse syncPaymentOrder(Long userId, Long orderId);
+    PaymentOrderResponse cancelPaymentOrder(Long userId, Long orderId);
     void handleRazorpayWebhook(String rawPayload, String signatureHeader, String eventId);
     PaymentOrderResponse getPaymentOrder(Long userId, Long orderId);
     PageResponse<PaymentOrderResponse> getPaymentHistory(Long userId, Pageable pageable);
+    int reconcilePendingOrders();
 }

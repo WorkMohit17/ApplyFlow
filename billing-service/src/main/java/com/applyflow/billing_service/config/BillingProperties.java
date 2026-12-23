@@ -67,9 +67,29 @@ public class BillingProperties {
     @Getter
     @Setter
     public static class Razorpay {
-        // Add @NotBlank once live/test Razorpay credentials are required at startup.
+
+        @NotBlank(message = "Razorpay base URL is required")
+        private String baseUrl = "https://api.razorpay.com";
+
         private String keyId;
         private String keySecret;
         private String webhookSecret;
+
+        @Min(value = 500, message = "Razorpay connect timeout must be at least 500 ms")
+        private long connectTimeoutMs = 5000L;
+
+        @Min(value = 1000, message = "Razorpay read timeout must be at least 1000 ms")
+        private long readTimeoutMs = 10000L;
+
+        @Min(value = 1, message = "Reconciliation min age must be at least 1 minute")
+        private int reconciliationMinAgeMinutes = 2;
+
+        @Min(value = 10, message = "Order expiry must be at least 10 minutes")
+        private int orderExpiryMinutes = 60;
+
+        public boolean isApiConfigured() {
+            return keyId != null && !keyId.isBlank()
+                    && keySecret != null && !keySecret.isBlank();
+        }
     }
 }
