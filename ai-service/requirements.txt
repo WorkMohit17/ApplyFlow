@@ -11,3 +11,5 @@ pymupdf
 pymupdf4llm
 python-docx
 httpx
+rapidocr 
+onnxruntime

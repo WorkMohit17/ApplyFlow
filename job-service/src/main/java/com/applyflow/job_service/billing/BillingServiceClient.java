@@ -17,5 +17,7 @@ public interface BillingServiceClient {
             boolean allowPaidCredits
     );
 
+    void captureQuotaSilently(Long userId, String quotaReservationKey, Long referenceId);
+
     void releaseOrRefundQuotaSilently(Long userId, String quotaReservationKey);
 }

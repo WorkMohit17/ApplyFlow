@@ -45,7 +45,8 @@ public class AuthenticationFilter implements GlobalFilter, Ordered {
             "/api/v1/auth/password/forgot/request-otp",
             "/api/v1/auth/password/forgot/verify-otp",
             "/api/v1/auth/password/reset",
-            "/api/v1/payments/webhook"
+            "/api/v1/billing/webhooks/razorpay",
+            "/api/v1/billing/packages"
     );
 
     private final JwtUtil jwtUtil;

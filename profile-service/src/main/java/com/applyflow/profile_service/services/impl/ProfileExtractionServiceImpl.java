@@ -12,10 +12,13 @@ import com.applyflow.profile_service.mappers.ProfileMapper;
 import com.applyflow.profile_service.repositories.CandidateProfileRepository;
 import com.applyflow.profile_service.repositories.ResumeRepository;
 import com.applyflow.profile_service.services.ProfileExtractionService;
+import com.applyflow.profile_service.services.QuotaReservationClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.Objects;
 
@@ -30,6 +33,7 @@ public class ProfileExtractionServiceImpl implements ProfileExtractionService {
     private final ResumeRepository resumeRepository;
     private final CandidateProfileRepository candidateProfileRepository;
     private final ProfileMapper profileMapper;
+    private final QuotaReservationClient quotaReservationClient;
 
     @Override
     @Transactional
@@ -91,8 +95,14 @@ public class ProfileExtractionServiceImpl implements ProfileExtractionService {
         resume.setErrorMessage(null);
 
         resumeRepository.save(resume);
+
+        Long userId = resume.getUserId();
+        Long resumeId = resume.getId();
+        String reservationKey = resolveReservationKey(event.getQuotaReservationKey(), resume);
+        runAfterCommit(() -> quotaReservationClient.captureExtractionCreditSilently(userId, resumeId, reservationKey));
+
         log.info("Populated candidate profile id={} for resumeId={} userId={} (completenessScore={})",
-                profile.getId(), resume.getId(), resume.getUserId(), profile.getCompletenessScore());
+                profile.getId(), resumeId, userId, profile.getCompletenessScore());
     }
 
     @Override
@@ -130,8 +140,33 @@ public class ProfileExtractionServiceImpl implements ProfileExtractionService {
         resume.setQuotaReservationStatus(QUOTA_STATUS_RELEASED);
         resumeRepository.save(resume);
 
+        Long userId = resume.getUserId();
+        Long resumeId = resume.getId();
+        String reservationKey = resolveReservationKey(event.getQuotaReservationKey(), resume);
+        runAfterCommit(() -> quotaReservationClient.releaseExtractionCreditSilently(userId, resumeId, reservationKey));
+
         log.error("Terminal extraction failure for resumeId={} userId={} reservationKey={}: {}",
-                resume.getId(), resume.getUserId(), event.getQuotaReservationKey(), formattedError);
+                resumeId, userId, reservationKey, formattedError);
+    }
+
+    private String resolveReservationKey(String eventKey, ResumeEntity resume) {
+        if (eventKey != null && !eventKey.isBlank()) {
+            return eventKey.trim();
+        }
+        return "resv_resume_" + resume.getUserId() + "_" + resume.getId() + "_" + resume.getAttemptCount();
+    }
+
+    private void runAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
     }
 
     private ResumeEntity findResumeOrThrow(Long resumeId, Long userId) {

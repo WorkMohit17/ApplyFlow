@@ -29,6 +29,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -132,8 +134,18 @@ public class JobExtractionServiceImpl implements JobExtractionService {
         jobPostingRepository.save(posting);
         updateCaptureStatus(event.getCaptureId(), posting.getId(), ExtractionStatus.COMPLETED);
 
+        Long resolvedUserId = resolveUserId(event.getUserId(), event.getCaptureId(), posting.getId());
+        String reservationKey = isNotBlank(event.getQuotaReservationKey())
+                ? event.getQuotaReservationKey().trim()
+                : posting.getQuotaReservationKey();
+        Long postingId = posting.getId();
+
+        if (resolvedUserId != null && isNotBlank(reservationKey)) {
+            runAfterCommit(() -> billingServiceClient.captureQuotaSilently(resolvedUserId, reservationKey, postingId));
+        }
+
         log.info("Completed job extraction [jobPostingId={}, company={}, skillCount={}, confidence={}]",
-                posting.getId(),
+                postingId,
                 company != null ? company.getName() : "N/A",
                 posting.getJobPostingSkills().size(),
                 event.getConfidenceScore());
@@ -175,16 +187,40 @@ public class JobExtractionServiceImpl implements JobExtractionService {
         jobPostingRepository.save(posting);
         updateCaptureStatus(event.getCaptureId(), posting.getId(), ExtractionStatus.FAILED);
 
+        Long resolvedUserId = resolveUserId(event.getUserId(), event.getCaptureId(), posting.getId());
         String reservationKey = isNotBlank(event.getQuotaReservationKey())
                 ? event.getQuotaReservationKey().trim()
                 : posting.getQuotaReservationKey();
 
-        if (event.getUserId() != null && isNotBlank(reservationKey)) {
-            billingServiceClient.releaseOrRefundQuotaSilently(event.getUserId(), reservationKey);
+        if (resolvedUserId != null && isNotBlank(reservationKey)) {
+            runAfterCommit(() -> billingServiceClient.releaseOrRefundQuotaSilently(resolvedUserId, reservationKey));
         }
 
         log.error("Terminal job extraction failure [jobPostingId={}, userId={}, reservationKey={}, error={}]",
-                posting.getId(), event.getUserId(), reservationKey, formattedError);
+                posting.getId(), resolvedUserId, reservationKey, formattedError);
+    }
+
+    private Long resolveUserId(Long eventUserId, Long captureId, Long jobPostingId) {
+        if (eventUserId != null && eventUserId > 0) {
+            return eventUserId;
+        }
+        Optional<JobCaptureEntity> captureOpt = (captureId != null)
+                ? jobCaptureRepository.findById(captureId)
+                : jobCaptureRepository.findFirstByJobPostingIdOrderByCapturedAtDesc(jobPostingId);
+        return captureOpt.map(JobCaptureEntity::getUserId).orElse(null);
+    }
+
+    private void runAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
     }
 
     private JobPostingEntity findJobPostingOrThrow(Long jobPostingId) {
