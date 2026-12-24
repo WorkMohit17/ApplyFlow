@@ -4,6 +4,7 @@ import {
   apiFetch,
   isInputValidationError,
 } from "../config/api.js";
+import { sanitizeUserError } from "../utils/errorMessages.js";
 
 const ALLOWED_EXTENSIONS = [".pdf", ".docx"];
 
@@ -85,24 +86,31 @@ export default function UploadResumeScreen({
           Array.isArray(subErrors) && subErrors.length > 0
             ? subErrors.join(" ")
             : body?.error?.message || "Failed to upload resume. Please try again.";
-        if (message.toLowerCase().includes("insufficient credits")) {
+        if (
+          response.status === 402 ||
+          message.toLowerCase().includes("insufficient credits")
+        ) {
           triggerOutOfCreditsFeedback();
           return;
         }
-        setErrorMsg(message);
+        setErrorMsg(
+          sanitizeUserError(
+            message,
+            "Failed to upload resume. Please try again.",
+            "resume"
+          )
+        );
         return;
       }
 
       if (!body?.data?.resumeId) {
-        setErrorMsg("Unexpected response from server while uploading resume.");
+        setErrorMsg("Unable to upload resume. Please try again.");
         return;
       }
 
       onUploadSuccess(body.data);
     } catch {
-      setErrorMsg(
-        "Could not connect to the server. Make sure ApplyFlow backend is running on localhost:8080."
-      );
+      setErrorMsg("Unable to connect right now. Please try again.");
     } finally {
       setIsUploading(false);
     }

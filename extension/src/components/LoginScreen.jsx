@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   API_ENDPOINTS,
   APP_URL,
+  extractAndStoreAccessToken,
   getApiUrl,
   isInputValidationError,
 } from "../config/api.js";
@@ -52,7 +53,24 @@ export default function LoginScreen({
         body: JSON.stringify({ email: trimmedEmail, password }),
       });
 
-      if (response.status === 204 || response.ok) {
+      if (response.status === 204) {
+        extractAndStoreAccessToken(response, null);
+        onLoginSuccess({ email: trimmedEmail, rememberMe });
+        return;
+      }
+
+      if (response.ok) {
+        const contentType = String(
+          response.headers.get("content-type") || ""
+        ).toLowerCase();
+        if (contentType.includes("text/html")) {
+          setApiError(
+            "Received an HTML page instead of the API response. Check your VITE_API_HOST / ngrok tunnel."
+          );
+          return;
+        }
+        const body = await response.json().catch(() => null);
+        extractAndStoreAccessToken(response, body);
         onLoginSuccess({ email: trimmedEmail, rememberMe });
         return;
       }
@@ -68,9 +86,7 @@ export default function LoginScreen({
         );
       }
     } catch {
-      setApiError(
-        "Could not connect to the server. Make sure ApplyFlow backend is running on localhost:8080."
-      );
+      setApiError("Unable to connect right now. Please try again.");
     } finally {
       setIsSubmitting(false);
     }
@@ -118,9 +134,7 @@ export default function LoginScreen({
         },
       });
     } catch {
-      setApiError(
-        "Could not connect to the server. Make sure ApplyFlow backend is running on localhost:8080."
-      );
+      setApiError("Unable to connect right now. Please try again.");
     } finally {
       setIsSendingForgot(false);
     }

@@ -1026,6 +1026,10 @@ body {
 
 .sidebar-tab {
   width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   text-align: left;
   padding: 9px 11px;
   border: none;
@@ -1037,6 +1041,17 @@ body {
   font-weight: 600;
   cursor: pointer;
   transition: background-color 140ms ease, color 140ms ease;
+}
+
+.sidebar-credit-badge {
+  padding: 1px 7px;
+  border-radius: 9999px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  font-size: 0.68rem;
+  font-weight: 800;
+  line-height: 1.4;
 }
 
 .sidebar-tab:hover {
@@ -3274,7 +3289,9 @@ body {
 
 .tx-type-pill--monthly_free_grant,
 .tx-type-pill--release,
-.tx-type-pill--purchase {
+.tx-type-pill--purchase,
+.tx-type-pill--recharge_credit,
+.tx-type-pill--refund {
   background: #ecfdf5;
   color: #047857;
 }
@@ -3289,6 +3306,16 @@ body {
   color: #c2410c;
 }
 
+.tx-type-pill--monthly_free_expired {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.tx-type-pill--admin_adjustment {
+  background: #f3e8ff;
+  color: #6b21a8;
+}
+
 .tx-amount {
   text-align: right;
   font-weight: 800;
@@ -3301,6 +3328,239 @@ body {
 
 .tx-amount--neg {
   color: #dc2626;
+}
+
+.tx-submeta {
+  margin-top: 2px;
+  font-size: 0.66rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.tx-muted-dash {
+  color: var(--text-muted);
+}
+
+/* Billing Banners, Cost Strip, Reserved Bar, Orders & Pagination */
+.billing-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+
+.billing-banner--info {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1e40af;
+}
+
+.billing-banner--success {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+
+.billing-banner--warn {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #92400e;
+}
+
+.billing-banner--error {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #991b1b;
+}
+
+.billing-error-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.btn-billing-inline {
+  padding: 5px 10px;
+  border: 1px solid currentColor;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.85);
+  color: inherit;
+  font-family: inherit;
+  font-size: 0.71rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wallet-reserved-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background: #fff7ed;
+  border-top: 1px solid #fed7aa;
+  color: #9a3412;
+  font-size: 0.74rem;
+}
+
+.credit-cost-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.credit-cost-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+}
+
+.credit-cost-label {
+  font-size: 0.67rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.credit-cost-val {
+  font-size: 0.74rem;
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.plan-bonus {
+  margin-bottom: 4px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #059669;
+}
+
+.billing-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.billing-inline-loading {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.order-failure-reason {
+  margin-top: 2px;
+  font-size: 0.66rem;
+  color: #b91c1c;
+}
+
+.order-actions-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.order-failure-reason--actions {
+  margin-top: 0;
+  max-width: 170px;
+  margin-left: auto;
+  text-align: right;
+  line-height: 1.35;
+  color: #dc2626;
+}
+
+.order-status-pill {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  background: #f1f5f9;
+  color: #334155;
+  white-space: nowrap;
+}
+
+.order-status-pill--success {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.order-status-pill--pending,
+.order-status-pill--initiated {
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.order-status-pill--failed {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.order-status-pill--canceled {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.order-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.btn-table-action {
+  padding: 3px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.68rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-table-action:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+.btn-table-action:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-table-action--danger {
+  color: #dc2626;
+  border-color: #fecaca;
+}
+
+.btn-table-action--danger:hover:not(:disabled) {
+  background: #fef2f2;
+}
+
+.table-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-top: 1px solid #f1f5f9;
+  background: #f8fafc;
+}
+
+.pagination-label {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  font-weight: 600;
 }
 
 @media (prefers-reduced-motion: reduce) {

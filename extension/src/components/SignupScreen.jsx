@@ -95,9 +95,7 @@ export default function SignupScreen({
         },
       });
     } catch {
-      setApiErrors([
-        "Could not connect to the server. Make sure ApplyFlow backend is running on localhost:8080.",
-      ]);
+      setApiErrors(["Unable to connect right now. Please try again."]);
     } finally {
       setIsSubmitting(false);
     }

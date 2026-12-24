@@ -1,8 +1,10 @@
-export const API_HOST =
-  import.meta.env.VITE_API_HOST || "http://localhost:8080";
+export const API_HOST = (
+  import.meta.env.VITE_API_HOST || "https://caddy-recollect-closure.ngrok-free.dev"
+).replace(/\/+$/, "");
 
-export const APP_URL =
-  import.meta.env.VITE_APP_URL || "http://localhost:3000";
+export const APP_URL = (
+  import.meta.env.VITE_APP_URL || "http://localhost:3000"
+).replace(/\/+$/, "");
 
 export const API_ENDPOINTS = {
   AUTH: {
@@ -116,13 +118,26 @@ export const API_ENDPOINTS = {
       )}&page=${page}&size=${size}`,
   },
   BILLING: {
-    BALANCE: (userId) =>
-      `/api/v1/billing/wallet/balance/${encodeURIComponent(userId)}`,
-    TRANSACTIONS: ({ userId, page = 0, size = 20 }) =>
-      `/api/v1/billing/wallet/transactions/${encodeURIComponent(
-        userId
-      )}?page=${page}&size=${size}`,
     PACKAGES: "/api/v1/billing/packages",
+    BALANCE: "/api/v1/billing/wallet/balance",
+    TRANSACTIONS: ({ page = 0, size = 20 } = {}) => {
+      const safePage = Math.max(0, Number(page) || 0);
+      const safeSize = Math.min(100, Math.max(1, Number(size) || 20));
+      return `/api/v1/billing/wallet/transactions?page=${safePage}&size=${safeSize}`;
+    },
+    CREATE_ORDER: "/api/v1/billing/payments/orders",
+    VERIFY_PAYMENT: "/api/v1/billing/payments/verify",
+    ORDERS: ({ page = 0, size = 20 } = {}) => {
+      const safePage = Math.max(0, Number(page) || 0);
+      const safeSize = Math.min(100, Math.max(1, Number(size) || 20));
+      return `/api/v1/billing/payments/orders?page=${safePage}&size=${safeSize}`;
+    },
+    ORDER_DETAIL: (orderId) =>
+      `/api/v1/billing/payments/orders/${encodeURIComponent(orderId)}`,
+    SYNC_ORDER: (orderId) =>
+      `/api/v1/billing/payments/orders/${encodeURIComponent(orderId)}/sync`,
+    CANCEL_ORDER: (orderId) =>
+      `/api/v1/billing/payments/orders/${encodeURIComponent(orderId)}/cancel`,
   },
 };
 
@@ -132,7 +147,64 @@ export function isInputValidationError(body) {
 }
 
 export function getApiUrl(endpoint) {
-  return `${API_HOST}${endpoint}`;
+  const normalizedEndpoint = endpoint.startsWith("/")
+    ? endpoint
+    : `/${endpoint}`;
+  return `${API_HOST}${normalizedEndpoint}`;
+}
+
+export function getApiBaseUrl() {
+  return `${API_HOST}/api/v1`;
+}
+
+const API_HOST_STORAGE_KEY = "applyflow_api_host";
+const ACCESS_TOKEN_STORAGE_KEY = "applyflow_access_token";
+let cachedAccessToken = null;
+
+function isNgrokHost(urlString = API_HOST) {
+  return String(urlString).toLowerCase().includes("ngrok");
+}
+
+function loadCachedTokenFromStorage() {
+  if (cachedAccessToken) return Promise.resolve(cachedAccessToken);
+  if (typeof chrome !== "undefined" && chrome.storage?.local) {
+    return new Promise((resolve) => {
+      chrome.storage.local.get([ACCESS_TOKEN_STORAGE_KEY], (res) => {
+        cachedAccessToken = res?.[ACCESS_TOKEN_STORAGE_KEY] || null;
+        resolve(cachedAccessToken);
+      });
+    });
+  }
+  return Promise.resolve(cachedAccessToken);
+}
+
+export function setAuthAccessToken(token) {
+  cachedAccessToken = token || null;
+  if (typeof chrome !== "undefined" && chrome.storage?.local) {
+    if (cachedAccessToken) {
+      chrome.storage.local.set({ [ACCESS_TOKEN_STORAGE_KEY]: cachedAccessToken });
+    } else {
+      chrome.storage.local.remove([ACCESS_TOKEN_STORAGE_KEY]);
+    }
+  }
+}
+
+export function extractAndStoreAccessToken(response, body = null) {
+  const headerToken = response?.headers
+    ?.get("Authorization")
+    ?.replace(/^Bearer\s+/i, "")
+    ?.trim();
+  const bodyToken =
+    body?.data?.accessToken || body?.accessToken || body?.data?.token || null;
+  const token = bodyToken || headerToken;
+  if (token) {
+    setAuthAccessToken(token);
+  }
+  return token;
+}
+
+export function clearAuthAccessToken() {
+  setAuthAccessToken(null);
 }
 
 function buildHeaders(options = {}) {
@@ -141,6 +213,8 @@ function buildHeaders(options = {}) {
 
   return {
     ...(isFormData ? {} : { "Content-Type": "application/json" }),
+    ...(isNgrokHost() ? { "ngrok-skip-browser-warning": "true" } : {}),
+    ...(cachedAccessToken ? { Authorization: `Bearer ${cachedAccessToken}` } : {}),
     ...(options.headers || {}),
   };
 }
@@ -155,8 +229,17 @@ async function refreshAccessToken() {
     activeRefreshPromise = nativeFetch(getApiUrl(API_ENDPOINTS.AUTH.REFRESH), {
       method: "POST",
       credentials: "include",
+      headers: {
+        ...(isNgrokHost() ? { "ngrok-skip-browser-warning": "true" } : {}),
+      },
     })
-      .then((res) => res.status === 204 || res.ok)
+      .then(async (res) => {
+        if (res.status === 204) return true;
+        if (!res.ok) return false;
+        const body = await res.clone().json().catch(() => null);
+        extractAndStoreAccessToken(res, body);
+        return true;
+      })
       .catch(() => false)
       .finally(() => {
         activeRefreshPromise = null;
@@ -192,6 +275,7 @@ function shouldSkipRefresh(urlString) {
 }
 
 function notifySessionExpired() {
+  clearAuthAccessToken();
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("applyflow:session-expired"));
   }
@@ -205,10 +289,30 @@ export function installGlobalApiInterceptor() {
   if (interceptorInstalled || typeof window === "undefined") return;
   interceptorInstalled = true;
 
+  if (typeof chrome !== "undefined" && chrome.storage?.local) {
+    chrome.storage.local.set({ [API_HOST_STORAGE_KEY]: API_HOST });
+    loadCachedTokenFromStorage();
+  }
+
   window.fetch = async (input, init = {}) => {
     const urlString = typeof input === "string" ? input : input?.url || "";
-    const requestInit = urlString.startsWith(API_HOST)
-      ? { credentials: "include", ...init }
+    const isApiCall = urlString.startsWith(API_HOST);
+    if (isApiCall && !cachedAccessToken) {
+      await loadCachedTokenFromStorage();
+    }
+
+    const mergedHeaders = isApiCall
+      ? {
+          ...(isNgrokHost() ? { "ngrok-skip-browser-warning": "true" } : {}),
+          ...(cachedAccessToken
+            ? { Authorization: `Bearer ${cachedAccessToken}` }
+            : {}),
+          ...(init.headers || {}),
+        }
+      : init.headers;
+
+    const requestInit = isApiCall
+      ? { credentials: "include", ...init, headers: mergedHeaders }
       : init;
 
     const response = await nativeFetch(input, requestInit);
@@ -219,7 +323,19 @@ export function installGlobalApiInterceptor() {
     ) {
       const refreshed = await refreshAccessToken();
       if (refreshed) {
-        const retryResponse = await nativeFetch(input, requestInit);
+        const retryHeaders = isApiCall
+          ? {
+              ...(isNgrokHost() ? { "ngrok-skip-browser-warning": "true" } : {}),
+              ...(cachedAccessToken
+                ? { Authorization: `Bearer ${cachedAccessToken}` }
+                : {}),
+              ...(init.headers || {}),
+            }
+          : init.headers;
+        const retryResponse = await nativeFetch(input, {
+          ...requestInit,
+          headers: retryHeaders,
+        });
         if (await isTokenErrorResponse(retryResponse)) {
           notifySessionExpired();
         }
@@ -238,6 +354,7 @@ export async function apiFetch(
   options = {},
   retryOnUnauthorized = true
 ) {
+  await loadCachedTokenFromStorage();
   const headers = buildHeaders(options);
   const url = getApiUrl(endpoint);
 
@@ -261,7 +378,7 @@ export async function apiFetch(
       const retryResponse = await nativeFetch(url, {
         ...options,
         credentials: "include",
-        headers,
+        headers: buildHeaders(options),
       });
       if (await isTokenErrorResponse(retryResponse)) {
         notifySessionExpired();

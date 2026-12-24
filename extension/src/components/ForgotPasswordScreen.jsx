@@ -55,9 +55,7 @@ export default function ForgotPasswordScreen({
         },
       });
     } catch {
-      setApiError(
-        "Could not connect to the server. Make sure ApplyFlow backend is running on localhost:8080."
-      );
+      setApiError("Unable to connect right now. Please try again.");
     } finally {
       setIsSubmitting(false);
     }

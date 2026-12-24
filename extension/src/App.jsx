@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import StepCarousel from "./components/StepCarousel.jsx";
 import SignupScreen from "./components/SignupScreen.jsx";
 import OtpScreen from "./components/OtpScreen.jsx";
@@ -11,6 +11,7 @@ import DashboardScreen from "./components/dashboard/DashboardScreen.jsx";
 import {
   API_ENDPOINTS,
   apiFetch,
+  clearAuthAccessToken,
   refreshSessionToken,
 } from "./config/api.js";
 import { loadPopupState, savePopupState } from "./utils/storage.js";
@@ -36,6 +37,7 @@ export default function App() {
   const [dashboardTab, setDashboardTab] = useState("home");
   const [activeResumeId, setActiveResumeId] = useState(null);
   const [isSessionExpired, setIsSessionExpired] = useState(false);
+  const fetchingUserRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -104,6 +106,8 @@ export default function App() {
   ]);
 
   const fetchCurrentUser = async (fallbackEmail = "") => {
+    if (fetchingUserRef.current) return;
+    fetchingUserRef.current = true;
     try {
       const response = await apiFetch(API_ENDPOINTS.USERS.ME, {
         method: "GET",
@@ -117,6 +121,8 @@ export default function App() {
       }
     } catch {
       // Keep fallback profile if user endpoint is temporarily unavailable.
+    } finally {
+      fetchingUserRef.current = false;
     }
 
     if (fallbackEmail) {
@@ -193,7 +199,7 @@ export default function App() {
     setResetToken("");
     setIsSessionExpired(false);
     if (typeof chrome !== "undefined" && chrome.storage?.local) {
-      chrome.storage.local.remove([SESSION_EXPIRED_KEY]);
+      await chrome.storage.local.remove([SESSION_EXPIRED_KEY]);
     }
     setScreen("authenticated");
     await fetchCurrentUser(email);
@@ -203,7 +209,7 @@ export default function App() {
     setResetToken("");
     setIsSessionExpired(false);
     if (typeof chrome !== "undefined" && chrome.storage?.local) {
-      chrome.storage.local.remove([SESSION_EXPIRED_KEY]);
+      await chrome.storage.local.remove([SESSION_EXPIRED_KEY]);
     }
     setScreen("upload-resume");
     await fetchCurrentUser(email);
@@ -211,6 +217,7 @@ export default function App() {
 
   const handleSignOut = () => {
     setIsSessionExpired(false);
+    clearAuthAccessToken();
     if (typeof chrome !== "undefined" && chrome.storage?.local) {
       chrome.storage.local.remove([SESSION_EXPIRED_KEY]);
     }

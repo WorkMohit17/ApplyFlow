@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { API_ENDPOINTS, apiFetch } from "../config/api.js";
+import { sanitizeUserError } from "../utils/errorMessages.js";
 
 const POLL_INTERVAL_MS = 2000;
 
@@ -50,15 +51,18 @@ export default function ResumeStatusScreen({
 
         if (!response.ok) {
           setApiError(
-            body?.error?.message ||
-              "Unable to fetch resume extraction status."
+            sanitizeUserError(
+              body?.error?.message,
+              "Unable to fetch resume status.",
+              "resume"
+            )
           );
           return;
         }
 
         const data = body?.data;
         if (!data) {
-          setApiError("Unexpected status response from server.");
+          setApiError("Unable to check resume status right now.");
           return;
         }
 
@@ -78,7 +82,7 @@ export default function ResumeStatusScreen({
       } catch {
         if (!isCancelled) {
           setApiError(
-            "Could not connect to the server while checking resume status."
+            "Unable to connect right now while checking resume status."
           );
         }
       }
@@ -169,7 +173,13 @@ export default function ResumeStatusScreen({
 
       <p className="auth-subtitle">
         {apiError ||
-          statusData?.errorMessage ||
+          (statusData?.errorMessage
+            ? sanitizeUserError(
+                statusData.errorMessage,
+                "Could not process this resume. Please upload a valid resume.",
+                "resume"
+              )
+            : null) ||
           STATUS_LABELS[parsingStatus] ||
           "Checking resume status..."}
       </p>

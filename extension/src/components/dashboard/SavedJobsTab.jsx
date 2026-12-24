@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { API_ENDPOINTS, apiFetch } from "../../config/api.js";
+import { sanitizeUserError } from "../../utils/errorMessages.js";
 
 const CAPTURE_STATUS_KEY = "applyflow_capture_status";
 
@@ -29,6 +30,25 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [captureBanner, setCaptureBanner] = useState(null);
+  const autoDeletingIdsRef = useRef(new Set());
+
+  const autoDeleteFailedJobs = useCallback(
+    (failedJobs) => {
+      if (!userId || !Array.isArray(failedJobs) || failedJobs.length === 0) {
+        return;
+      }
+      failedJobs.forEach((job) => {
+        if (!job?.id || autoDeletingIdsRef.current.has(job.id)) return;
+        autoDeletingIdsRef.current.add(job.id);
+        apiFetch(API_ENDPOINTS.JOBS.DELETE_SAVED(job.id, userId), {
+          method: "DELETE",
+        }).catch(() => {
+          autoDeletingIdsRef.current.delete(job.id);
+        });
+      });
+    },
+    [userId]
+  );
 
   const loadSavedJobs = useCallback(async () => {
     if (!userId) return;
@@ -49,23 +69,36 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
       const response = await apiFetch(endpoint, { method: "GET" });
       const body = await response.json().catch(() => null);
       if (!response.ok) {
-        setErrorMsg(body?.error?.message || "Unable to load saved jobs.");
+        setErrorMsg(
+          sanitizeUserError(
+            body?.error?.message,
+            "Unable to load saved jobs."
+          )
+        );
         return;
       }
 
       const pageData = body?.data;
       const content = Array.isArray(pageData?.content) ? pageData.content : [];
+      const failedJobs = content.filter(
+        (job) => job.extractionStatus === "FAILED"
+      );
+      if (failedJobs.length > 0) {
+        autoDeleteFailedJobs(failedJobs);
+      }
       setJobs(
         content.filter(
-          (job) => job.extractionStatus !== "WAITING_FOR_CREDITS"
+          (job) =>
+            job.extractionStatus !== "WAITING_FOR_CREDITS" &&
+            job.extractionStatus !== "FAILED"
         )
       );
     } catch {
-      setErrorMsg("Could not connect to the server to load saved jobs.");
+      setErrorMsg("Unable to connect right now. Please try again.");
     } finally {
       setIsLoading(false);
     }
-  }, [userId, statusFilter, workModeFilter, sortDir]);
+  }, [userId, statusFilter, workModeFilter, sortDir, autoDeleteFailedJobs]);
 
   useEffect(() => {
     loadSavedJobs();
@@ -84,7 +117,10 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
       if (area !== "local" || !changes[CAPTURE_STATUS_KEY]) return;
       const next = changes[CAPTURE_STATUS_KEY].newValue;
       setCaptureBanner(next || null);
-      if (next?.extractionStatus === "COMPLETED") {
+      if (
+        next?.extractionStatus === "COMPLETED" ||
+        next?.extractionStatus === "FAILED"
+      ) {
         loadSavedJobs();
       }
     };
@@ -130,10 +166,15 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
                 : captureBanner.extractionStatus}
             </strong>
             <span>
-              {captureBanner.message ||
-                (captureBanner.pageTitle
-                  ? `Saving "${captureBanner.pageTitle}"`
-                  : "Processing job capture...")}
+              {captureBanner.message
+                ? sanitizeUserError(
+                    captureBanner.message,
+                    "Unable to save this job. Please try again.",
+                    "job"
+                  )
+                : captureBanner.pageTitle
+                ? `Saving "${captureBanner.pageTitle}"`
+                : "Processing job capture..."}
             </span>
           </div>
           <button

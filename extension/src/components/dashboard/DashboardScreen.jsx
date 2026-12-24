@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { getWalletBalance } from "../../api/billing.js";
 import { API_ENDPOINTS, apiFetch } from "../../config/api.js";
 import MyProfileTab from "./MyProfileTab.jsx";
 import SettingsTab from "./SettingsTab.jsx";
@@ -32,6 +33,42 @@ export default function DashboardScreen({
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [selectedSavedJob, setSelectedSavedJob] = useState(null);
   const [selectedApplicationId, setSelectedApplicationId] = useState(null);
+  const [walletBalance, setWalletBalance] = useState(null);
+  const [walletStatusCode, setWalletStatusCode] = useState(null);
+
+  const loadWalletBalance = useCallback(async () => {
+    if (!userProfile?.id) return null;
+    try {
+      const data = await getWalletBalance();
+      setWalletBalance(data || null);
+      setWalletStatusCode(200);
+      return data;
+    } catch (err) {
+      if (err?.status) {
+        setWalletStatusCode(err.status);
+      }
+      return null;
+    }
+  }, [userProfile?.id]);
+
+  const handleWalletBalanceChange = useCallback((nextBalance) => {
+    setWalletBalance(nextBalance);
+    setWalletStatusCode(200);
+  }, []);
+
+  useEffect(() => {
+    loadWalletBalance();
+  }, [loadWalletBalance]);
+
+  useEffect(() => {
+    const handleWalletUpdated = () => {
+      loadWalletBalance();
+    };
+    window.addEventListener("applyflow:wallet-updated", handleWalletUpdated);
+    return () => {
+      window.removeEventListener("applyflow:wallet-updated", handleWalletUpdated);
+    };
+  }, [loadWalletBalance]);
 
   const loadResumes = useCallback(
     async (selectResumeId = null) => {
@@ -164,13 +201,23 @@ export default function DashboardScreen({
     }
 
     if (activeTab === "buy-credits") {
-      return <PricingTab userId={userProfile?.id} />;
+      return (
+        <PricingTab
+          userProfile={userProfile}
+          sharedWalletBalance={walletBalance}
+          sharedWalletStatusCode={walletStatusCode}
+          onWalletBalanceChange={handleWalletBalanceChange}
+          onRefreshGlobalWallet={loadWalletBalance}
+        />
+      );
     }
 
     return (
       <HomeTab
         userId={userProfile?.id}
         userName={userProfile?.fullName}
+        sharedWalletBalance={walletBalance}
+        onWalletBalanceChange={handleWalletBalanceChange}
         onOpenBuyCredits={() => handleTabClick("buy-credits")}
       />
     );
@@ -200,7 +247,13 @@ export default function DashboardScreen({
               }`}
               onClick={() => handleTabClick(item.id)}
             >
-              {item.label}
+              <span>{item.label}</span>
+              {item.id === "buy-credits" &&
+                typeof walletBalance?.totalAvailableCredits === "number" && (
+                  <span className="sidebar-credit-badge">
+                    {walletBalance.totalAvailableCredits}
+                  </span>
+                )}
             </button>
           ))}
         </nav>

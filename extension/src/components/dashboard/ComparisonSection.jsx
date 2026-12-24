@@ -1,11 +1,71 @@
 import { useEffect, useState } from "react";
+import { emitWalletUpdated } from "../../api/billing.js";
 import {
   API_ENDPOINTS,
   apiFetch,
   isInputValidationError,
 } from "../../config/api.js";
+import { sanitizeUserError } from "../../utils/errorMessages.js";
 
 const POLL_INTERVAL_MS = 2000;
+const COMPARISON_STORAGE_KEY = "applyflow_job_comparisons";
+
+function getComparisonKey(userId, jobPostingId) {
+  return `${userId}:${jobPostingId}`;
+}
+
+async function loadStoredComparison(userId, jobPostingId) {
+  if (!userId || !jobPostingId) return null;
+  const key = getComparisonKey(userId, jobPostingId);
+
+  if (typeof chrome !== "undefined" && chrome.storage?.local) {
+    return new Promise((resolve) => {
+      chrome.storage.local.get([COMPARISON_STORAGE_KEY], (res) => {
+        const map = res?.[COMPARISON_STORAGE_KEY] || {};
+        resolve(map[key] || null);
+      });
+    });
+  }
+
+  try {
+    const raw = window.localStorage.getItem(COMPARISON_STORAGE_KEY);
+    const map = raw ? JSON.parse(raw) : {};
+    return map[key] || null;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredComparison(userId, jobPostingId, comparisonData) {
+  if (!userId || !jobPostingId) return;
+  const key = getComparisonKey(userId, jobPostingId);
+
+  if (typeof chrome !== "undefined" && chrome.storage?.local) {
+    chrome.storage.local.get([COMPARISON_STORAGE_KEY], (res) => {
+      const map = { ...(res?.[COMPARISON_STORAGE_KEY] || {}) };
+      if (comparisonData) {
+        map[key] = comparisonData;
+      } else {
+        delete map[key];
+      }
+      chrome.storage.local.set({ [COMPARISON_STORAGE_KEY]: map });
+    });
+    return;
+  }
+
+  try {
+    const raw = window.localStorage.getItem(COMPARISON_STORAGE_KEY);
+    const map = raw ? JSON.parse(raw) : {};
+    if (comparisonData) {
+      map[key] = comparisonData;
+    } else {
+      delete map[key];
+    }
+    window.localStorage.setItem(COMPARISON_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
 
 export default function ComparisonSection({
   jobPostingId,
@@ -21,18 +81,42 @@ export default function ComparisonSection({
 
   const comparisonId = comparison?.id;
   const status = comparison?.status;
+  const isPolling = status === "PENDING" || status === "PROCESSING";
+  const isCompleted = status === "COMPLETED";
+  const isFailed = status === "FAILED";
 
   useEffect(() => {
-    if (
-      !comparisonId ||
-      !userId ||
-      (status !== "PENDING" && status !== "PROCESSING")
-    ) {
+    let active = true;
+    setErrorMsg("");
+    loadStoredComparison(userId, jobPostingId).then((saved) => {
+      if (!active) return;
+      if (saved?.id) {
+        setComparison(saved);
+      } else {
+        setComparison(null);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [userId, jobPostingId]);
+
+  const triggerOutOfCreditsFeedback = () => {
+    setIsShaking(true);
+    setCreditToast(true);
+    window.setTimeout(() => setIsShaking(false), 500);
+    window.setTimeout(() => setCreditToast(false), 2800);
+  };
+
+  useEffect(() => {
+    if (!comparisonId || !userId || !isPolling) {
       return undefined;
     }
 
     let cancelled = false;
-    const timeoutId = window.setTimeout(async () => {
+    let timeoutId = null;
+
+    const pollOnce = async () => {
       try {
         const res = await apiFetch(
           API_ENDPOINTS.COMPARISONS.GET(comparisonId, userId),
@@ -42,41 +126,64 @@ export default function ComparisonSection({
         if (cancelled) return;
 
         if (!res.ok || !body?.data) {
-          const message =
-            body?.error?.message || "Failed to fetch comparison status.";
-          if (message.toLowerCase().includes("insufficient credits")) {
+          const message = body?.error?.message || "";
+          if (
+            res.status === 402 ||
+            message.toLowerCase().includes("insufficient credits")
+          ) {
             setComparison(null);
+            saveStoredComparison(userId, jobPostingId, null);
             triggerOutOfCreditsFeedback();
             return;
           }
-          setErrorMsg(message);
+          setErrorMsg(
+            sanitizeUserError(
+              message,
+              "Unable to check comparison status.",
+              "comparison"
+            )
+          );
           return;
         }
-        if (body.data.status === "WAITING_FOR_CREDITS") {
+
+        const nextData = body.data;
+        if (nextData.status === "WAITING_FOR_CREDITS") {
           setComparison(null);
+          saveStoredComparison(userId, jobPostingId, null);
           triggerOutOfCreditsFeedback();
           return;
         }
-        setComparison(body.data);
+
+        setComparison(nextData);
+        saveStoredComparison(userId, jobPostingId, nextData);
+
+        if (
+          nextData.status === "PENDING" ||
+          nextData.status === "PROCESSING"
+        ) {
+          timeoutId = window.setTimeout(pollOnce, POLL_INTERVAL_MS);
+          return;
+        }
+
+        if (nextData.status === "COMPLETED" || nextData.status === "FAILED") {
+          emitWalletUpdated();
+        }
       } catch {
         if (!cancelled) {
-          setErrorMsg("Could not connect to server while polling comparison.");
+          timeoutId = window.setTimeout(pollOnce, POLL_INTERVAL_MS);
         }
       }
-    }, POLL_INTERVAL_MS);
+    };
+
+    timeoutId = window.setTimeout(pollOnce, POLL_INTERVAL_MS);
 
     return () => {
       cancelled = true;
-      window.clearTimeout(timeoutId);
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
     };
-  }, [comparisonId, status, userId]);
-
-  const triggerOutOfCreditsFeedback = () => {
-    setIsShaking(true);
-    setCreditToast(true);
-    window.setTimeout(() => setIsShaking(false), 500);
-    window.setTimeout(() => setCreditToast(false), 2800);
-  };
+  }, [comparisonId, isPolling, userId, jobPostingId]);
 
   const handleCompare = async () => {
     if (!userId || !jobPostingId) return;
@@ -101,26 +208,33 @@ export default function ComparisonSection({
       const body = await res.json().catch(() => null);
       if (!res.ok || !body?.data) {
         if (isInputValidationError(body)) return;
-        const message =
-          body?.error?.message || "Unable to start resume comparison.";
-        if (message.toLowerCase().includes("insufficient credits")) {
+        const message = body?.error?.message || "";
+        if (
+          res.status === 402 ||
+          message.toLowerCase().includes("insufficient credits")
+        ) {
           triggerOutOfCreditsFeedback();
           return;
         }
-        setErrorMsg(message);
+        setErrorMsg(
+          sanitizeUserError(
+            message,
+            "Unable to start resume comparison.",
+            "comparison"
+          )
+        );
         return;
       }
       setComparison(body.data);
+      saveStoredComparison(userId, jobPostingId, body.data);
+      emitWalletUpdated();
     } catch {
-      setErrorMsg("Could not connect to the server to compare resume.");
+      setErrorMsg("Unable to connect right now. Please try again.");
     } finally {
       setIsStarting(false);
     }
   };
 
-  const isPolling = status === "PENDING" || status === "PROCESSING";
-  const isCompleted = status === "COMPLETED";
-  const isFailed = status === "FAILED";
   const report = comparison?.comparisonReport || {};
   const breakdown = Array.isArray(report.skillBreakdown)
     ? report.skillBreakdown
@@ -190,8 +304,11 @@ export default function ComparisonSection({
       {isFailed && (
         <div className="api-error-box" role="alert">
           <p className="api-error-item">
-            {comparison?.errorMessage ||
-              "Comparison failed. Please try again."}
+            {sanitizeUserError(
+              comparison?.errorMessage,
+              "Comparison failed. Please try again.",
+              "comparison"
+            )}
           </p>
         </div>
       )}

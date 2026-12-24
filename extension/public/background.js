@@ -1,8 +1,35 @@
-const API_HOST = "http://localhost:8080";
+const DEFAULT_API_HOST = "http://localhost:8080";
+const API_HOST_STORAGE_KEY = "applyflow_api_host";
+const ACCESS_TOKEN_STORAGE_KEY = "applyflow_access_token";
 const POPUP_STATE_KEY = "applyflow_popup_state";
 const CAPTURE_STATUS_KEY = "applyflow_capture_status";
 const SESSION_EXPIRED_KEY = "applyflow_session_expired";
 const REFRESH_ALARM_NAME = "applyflow-token-refresh";
+
+async function getApiHost() {
+  try {
+    const stored = await chrome.storage.local.get([API_HOST_STORAGE_KEY]);
+    const host = stored?.[API_HOST_STORAGE_KEY];
+    return typeof host === "string" && host
+      ? host.replace(/\/+$/, "")
+      : DEFAULT_API_HOST;
+  } catch {
+    return DEFAULT_API_HOST;
+  }
+}
+
+async function getStoredAccessToken() {
+  try {
+    const stored = await chrome.storage.local.get([ACCESS_TOKEN_STORAGE_KEY]);
+    return stored?.[ACCESS_TOKEN_STORAGE_KEY] || null;
+  } catch {
+    return null;
+  }
+}
+
+function isNgrokHost(host) {
+  return String(host || "").toLowerCase().includes("ngrok");
+}
 
 function ensureRefreshAlarm() {
   if (!chrome.alarms) return;
@@ -47,11 +74,27 @@ let activeRefreshPromise = null;
 
 async function refreshAccessToken() {
   if (!activeRefreshPromise) {
-    activeRefreshPromise = fetch(`${API_HOST}/api/v1/auth/refresh`, {
-      method: "POST",
-      credentials: "include",
-    })
-      .then((res) => res.status === 204 || res.ok)
+    activeRefreshPromise = (async () => {
+      const apiHost = await getApiHost();
+      const res = await fetch(`${apiHost}/api/v1/auth/refresh`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          ...(isNgrokHost(apiHost) ? { "ngrok-skip-browser-warning": "true" } : {}),
+        },
+      });
+      if (res.status === 204) return true;
+      if (!res.ok) return false;
+      const body = await res.clone().json().catch(() => null);
+      const token =
+        body?.data?.accessToken ||
+        body?.accessToken ||
+        res.headers?.get("Authorization")?.replace(/^Bearer\s+/i, "")?.trim();
+      if (token) {
+        await chrome.storage.local.set({ [ACCESS_TOKEN_STORAGE_KEY]: token });
+      }
+      return true;
+    })()
       .catch(() => false)
       .finally(() => {
         activeRefreshPromise = null;
@@ -78,13 +121,21 @@ async function isTokenErrorResponse(response) {
 }
 
 async function fetchWithRefresh(url, options = {}) {
+  const apiHost = await getApiHost();
+  const buildBgHeaders = async () => {
+    const token = await getStoredAccessToken();
+    return {
+      "Content-Type": "application/json",
+      ...(isNgrokHost(apiHost) ? { "ngrok-skip-browser-warning": "true" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options.headers || {}),
+    };
+  };
+
   const response = await fetch(url, {
     ...options,
     credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers || {}),
-    },
+    headers: await buildBgHeaders(),
   });
 
   if (await isTokenErrorResponse(response)) {
@@ -93,10 +144,7 @@ async function fetchWithRefresh(url, options = {}) {
       const retryResponse = await fetch(url, {
         ...options,
         credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          ...(options.headers || {}),
-        },
+        headers: await buildBgHeaders(),
       });
       if (await isTokenErrorResponse(retryResponse)) {
         chrome.storage.local.set({ [SESSION_EXPIRED_KEY]: true });
@@ -117,11 +165,31 @@ function setBadge(text, color) {
   }
 }
 
+function formatCaptureErrorMessage(rawMessage) {
+  const raw = String(rawMessage || "").trim();
+  if (!raw) return "Unable to save this job. Please try again.";
+  if (/not_a_job_posting|not appear to be a job posting/i.test(raw)) {
+    return "Not a Job Description";
+  }
+  if (/insufficient credits|waiting_for_credits/i.test(raw)) {
+    return "You are out of credits to save this job.";
+  }
+  if (
+    /(\[[A-Z0-9_]{3,}\]|service|gateway|kafka|redis|postgres|exception|confidence:|detected:|localhost)/i.test(
+      raw
+    )
+  ) {
+    return "Unable to save this job. Please try again.";
+  }
+  return raw;
+}
+
 function saveCaptureState(state) {
   chrome.storage.local.set({ [CAPTURE_STATUS_KEY]: state });
 }
 
 async function pollCaptureStatus(captureId, pageTitle) {
+  const apiHost = await getApiHost();
   const terminalStatuses = new Set([
     "COMPLETED",
     "FAILED",
@@ -131,7 +199,7 @@ async function pollCaptureStatus(captureId, pageTitle) {
   for (let attempt = 0; attempt < 30; attempt += 1) {
     try {
       const res = await fetchWithRefresh(
-        `${API_HOST}/api/v1/captures/${captureId}/status`,
+        `${apiHost}/api/v1/captures/${captureId}/status`,
         { method: "GET" }
       );
       const body = await res.json().catch(() => null);
@@ -141,8 +209,7 @@ async function pollCaptureStatus(captureId, pageTitle) {
           captureId,
           pageTitle,
           extractionStatus: "FAILED",
-          message:
-            body?.error?.message || "Failed to check job capture status.",
+          message: formatCaptureErrorMessage(body?.error?.message),
           updatedAt: new Date().toISOString(),
         });
         setBadge("ERR", "#DC2626");
@@ -161,7 +228,9 @@ async function pollCaptureStatus(captureId, pageTitle) {
         outOfCredits: isOutOfCredits,
         message: isOutOfCredits
           ? "You are out of credits to save this job."
-          : data.extractionErrorMessage || null,
+          : status === "FAILED"
+          ? formatCaptureErrorMessage(data.extractionErrorMessage)
+          : null,
         updatedAt: data.updatedAt || new Date().toISOString(),
       });
 
@@ -247,8 +316,9 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   });
 
   try {
+    const apiHost = await getApiHost();
     const response = await fetchWithRefresh(
-      `${API_HOST}/api/v1/captures?userId=${encodeURIComponent(userId)}`,
+      `${apiHost}/api/v1/captures?userId=${encodeURIComponent(userId)}`,
       {
         method: "POST",
         body: JSON.stringify({
@@ -266,7 +336,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
       saveCaptureState({
         pageTitle: extracted.pageTitle,
         extractionStatus: "FAILED",
-        message: body?.error?.message || "Unable to save job to ApplyFlow.",
+        message: formatCaptureErrorMessage(body?.error?.message),
         updatedAt: new Date().toISOString(),
       });
       setBadge("ERR", "#DC2626");
@@ -289,7 +359,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     saveCaptureState({
       pageTitle: extracted.pageTitle,
       extractionStatus: "FAILED",
-      message: "Could not connect to ApplyFlow server on localhost:8080.",
+      message: "Unable to connect right now. Please try again.",
       updatedAt: new Date().toISOString(),
     });
     setBadge("ERR", "#DC2626");

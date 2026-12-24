@@ -21,9 +21,15 @@ function formatActivityType(type) {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-export default function HomeTab({ userId, userName, onOpenBuyCredits }) {
+export default function HomeTab({
+  userId,
+  userName,
+  sharedWalletBalance = null,
+  onWalletBalanceChange,
+  onOpenBuyCredits,
+}) {
   const [dashboard, setDashboard] = useState(null);
-  const [walletBalance, setWalletBalance] = useState(null);
+  const [walletBalance, setWalletBalance] = useState(sharedWalletBalance);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
 
@@ -38,6 +44,12 @@ export default function HomeTab({ userId, userName, onOpenBuyCredits }) {
   const [isLoadingActivities, setIsLoadingActivities] = useState(false);
 
   useEffect(() => {
+    if (sharedWalletBalance) {
+      setWalletBalance(sharedWalletBalance);
+    }
+  }, [sharedWalletBalance]);
+
+  useEffect(() => {
     if (!userId) return undefined;
 
     let cancelled = false;
@@ -46,7 +58,7 @@ export default function HomeTab({ userId, userName, onOpenBuyCredits }) {
 
     Promise.all([
       apiFetch(API_ENDPOINTS.ANALYTICS.DASHBOARD(userId), { method: "GET" }),
-      apiFetch(API_ENDPOINTS.BILLING.BALANCE(userId), { method: "GET" }),
+      apiFetch(API_ENDPOINTS.BILLING.BALANCE, { method: "GET" }),
     ])
       .then(async ([dashRes, walletRes]) => {
         const dashBody = await dashRes.json().catch(() => null);
@@ -62,6 +74,7 @@ export default function HomeTab({ userId, userName, onOpenBuyCredits }) {
         setDashboard(dashBody?.data || null);
         if (walletRes.ok && walletBody?.data) {
           setWalletBalance(walletBody.data);
+          onWalletBalanceChange?.(walletBody.data);
         }
       })
       .catch(() => {
