@@ -7,18 +7,21 @@ from functools import lru_cache
 from typing import Any
 from urllib.parse import urlparse
 
-from config import settings
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
+
+from config import settings
 from schemas import ExtractedJobPostingDTO, ExtractedJobSkillDTO
 
 from .prompts import (
+    CLASSIFIER_SYSTEM_PROMPT,
+    CLASSIFIER_USER_PROMPT_TEMPLATE,
     PROMPT_VERSION,
     REPAIR_PROMPT_TEMPLATE,
     SYSTEM_PROMPT,
     USER_PROMPT_TEMPLATE,
 )
-from .state import JobExtractionState
+from .state import JobExtractionState, JobRelevanceCheck
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +40,9 @@ _HTML_TAG_RE = re.compile(r"</?[a-zA-Z][^>]{0,120}>")
 _ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff]")
 _MULTI_SPACE_RE = re.compile(r"[ \t\r\f\v]+")
 _MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
+
+MIN_JOB_WORDS = 8
+_UNICODE_WORD_RE = re.compile(r"[^\W\d_]{2,}", re.UNICODE)
 
 
 # ---------------------------------------------------------------------------
@@ -230,6 +236,16 @@ def prepare_input_node(state: JobExtractionState) -> dict[str, Any]:
             "retryable": False,
         }
 
+    heuristic_reason = _heuristic_non_job_reason(cleaned)
+    if heuristic_reason:
+        logger.info("Heuristic rejected jobPostingId=%s: %s", state.get("job_posting_id"), heuristic_reason)
+        return {
+            "is_valid_job": False,
+            "error_code": "NOT_A_JOB_POSTING",
+            "error_message": f"Input text does not appear to be a job posting: {heuristic_reason}",
+            "retryable": False,
+        }
+
     max_chars = max(2000, settings.JOB_EXTRACTION_MAX_INPUT_CHARS)
     truncated = len(cleaned) > max_chars
     if truncated:
@@ -406,4 +422,118 @@ def validate_and_score_node(state: JobExtractionState) -> dict[str, Any]:
         "confidence_score": confidence_score,
         "validation_error": None,
         "latency_ms": total_latency_ms,
+    }
+
+def _heuristic_non_job_reason(cleaned_text: str) -> str | None:
+    words = _UNICODE_WORD_RE.findall(cleaned_text)
+    if len(words) < MIN_JOB_WORDS:
+        return f"Only {len(words)} readable words found; too sparse to be a job posting."
+
+    non_ws_count = sum(1 for ch in cleaned_text if not ch.isspace())
+    alpha_count = sum(1 for ch in cleaned_text if ch.isalpha())
+    if non_ws_count > 0 and (alpha_count / non_ws_count) < 0.35:
+        return "Text is mostly symbols or numbers rather than a readable job description."
+
+    if len(words) >= 12:
+        unique_ratio = len({w.lower() for w in words}) / len(words)
+        if unique_ratio < 0.25:
+            return "Text appears repetitive or spam-like rather than a job posting."
+
+    return None
+
+
+def classify_job_node(state: JobExtractionState) -> dict[str, Any]:
+    if not settings.JOB_CLASSIFICATION_ENABLED:
+        return {"is_valid_job": True}
+
+    snippet = state["cleaned_text"][: max(500, settings.JOB_CLASSIFICATION_MAX_CHARS)]
+    messages = [
+        SystemMessage(content=CLASSIFIER_SYSTEM_PROMPT),
+        HumanMessage(
+            content=CLASSIFIER_USER_PROMPT_TEMPLATE.format(
+                page_url=state.get("canonical_url") or state.get("page_url") or "N/A",
+                source_domain=state.get("resolved_source_domain") or "N/A",
+                snippet=snippet,
+            )
+        ),
+    ]
+
+    try:
+        llm = get_llm()
+        classifier_llm = llm.with_structured_output(
+            JobRelevanceCheck,
+            method="json_schema",
+            strict=False,
+            include_raw=True,
+        )
+        call_start = time.perf_counter()
+        result = classifier_llm.invoke(messages)
+        elapsed_ms = int((time.perf_counter() - call_start) * 1000)
+    except ValueError as cfg_exc:
+        return {
+            "error_code": "LLM_CONFIG_ERROR",
+            "error_message": str(cfg_exc),
+            "retryable": False,
+        }
+    except Exception as exc:  # noqa: BLE001
+        # Fail open on transient classifier errors so real postings are not wrongly rejected
+        logger.warning(
+            "Job relevance classifier failed for jobPostingId=%s; proceeding to extraction: %s",
+            state.get("job_posting_id"),
+            exc,
+        )
+        return {"is_valid_job": True}
+
+    raw_msg = result.get("raw")
+    check: JobRelevanceCheck | None = result.get("parsed")
+    parsing_error = result.get("parsing_error")
+    in_tok, out_tok, tot_tok = _extract_token_usage(raw_msg)
+
+    telemetry = {
+        "prompt_tokens": state.get("prompt_tokens", 0) + in_tok,
+        "completion_tokens": state.get("completion_tokens", 0) + out_tok,
+        "total_tokens": state.get("total_tokens", 0) + tot_tok,
+        "latency_ms": state.get("latency_ms", 0) + elapsed_ms,
+    }
+
+    if parsing_error is not None or check is None:
+        logger.warning(
+            "Job relevance classifier returned unparseable output for jobPostingId=%s; proceeding: %s",
+            state.get("job_posting_id"),
+            parsing_error,
+        )
+        return {**telemetry, "is_valid_job": True}
+
+    logger.info(
+        "Classified jobPostingId=%s is_job=%s type=%s confidence=%.2f tokens=%d latencyMs=%d",
+        state.get("job_posting_id"),
+        check.is_job_posting,
+        check.document_type,
+        check.confidence,
+        tot_tok,
+        elapsed_ms,
+    )
+
+    if not check.is_job_posting and check.confidence >= settings.JOB_CLASSIFICATION_MIN_CONFIDENCE:
+        return {
+            **telemetry,
+            "is_valid_job": False,
+            "classification_confidence": check.confidence,
+            "detected_document_type": check.document_type,
+            "classification_reason": check.reason,
+            "error_code": "NOT_A_JOB_POSTING",
+            "error_message": (
+                f"Input text does not appear to be a job posting "
+                f"(detected: {check.document_type}, confidence: {check.confidence:.2f}). "
+                f"{check.reason}"
+            ),
+            "retryable": False,
+        }
+
+    return {
+        **telemetry,
+        "is_valid_job": True,
+        "classification_confidence": check.confidence,
+        "detected_document_type": check.document_type,
+        "classification_reason": check.reason,
     }

@@ -1,6 +1,19 @@
 from typing import Any, TypedDict
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from schemas import ExtractedJobPostingDTO
+
+
+class JobRelevanceCheck(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    is_job_posting: bool
+    confidence: float = Field(ge=0.0, le=1.0)
+    document_type: str = Field(
+        description="Short label, e.g. job_posting, resume, career_index, article, invoice, login_page, error_page, spam, other"
+    )
+    reason: str = Field(description="One concise sentence explaining the classification.")
 
 
 class JobExtractionState(TypedDict, total=False):
@@ -23,6 +36,12 @@ class JobExtractionState(TypedDict, total=False):
     resolved_source_domain: str | None
     input_truncated: bool
 
+    # Relevance gate outputs
+    is_valid_job: bool | None
+    classification_confidence: float
+    detected_document_type: str | None
+    classification_reason: str | None
+
     # LLM extraction & retry tracking
     model_name: str
     prompt_version: str
@@ -37,7 +56,7 @@ class JobExtractionState(TypedDict, total=False):
     content_hash: str | None
     confidence_score: float
 
-    # Usage telemetry (accumulated across LLM retry attempts)
+    # Usage telemetry (accumulated across classifier + extraction calls)
     started_monotonic: float
     prompt_tokens: int
     completion_tokens: int

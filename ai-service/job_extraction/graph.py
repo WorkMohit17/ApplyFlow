@@ -2,11 +2,13 @@ import time
 from functools import lru_cache
 from typing import Literal
 
-from config import settings
 from langgraph.graph import END, START, StateGraph
+
+from config import settings
 from schemas import JobExtractionRequestedEventDTO
 
 from .nodes import (
+    classify_job_node,
     extract_job_node,
     prepare_input_node,
     validate_and_score_node,
@@ -15,8 +17,14 @@ from .prompts import PROMPT_VERSION
 from .state import JobExtractionState
 
 
-def _route_after_prepare(state: JobExtractionState) -> Literal["extract_job", "__end__"]:
+def _route_after_prepare(state: JobExtractionState) -> Literal["classify_job", "__end__"]:
     if state.get("error_code"):
+        return END
+    return "classify_job"
+
+
+def _route_after_classify(state: JobExtractionState) -> Literal["extract_job", "__end__"]:
+    if state.get("error_code") or state.get("is_valid_job") is False:
         return END
     return "extract_job"
 
@@ -35,6 +43,7 @@ def build_job_extraction_graph():
     builder = StateGraph(JobExtractionState)
 
     builder.add_node("prepare_input", prepare_input_node)
+    builder.add_node("classify_job", classify_job_node)
     builder.add_node("extract_job", extract_job_node)
     builder.add_node("validate_and_score", validate_and_score_node)
 
@@ -42,6 +51,11 @@ def build_job_extraction_graph():
     builder.add_conditional_edges(
         "prepare_input",
         _route_after_prepare,
+        {"classify_job": "classify_job", END: END},
+    )
+    builder.add_conditional_edges(
+        "classify_job",
+        _route_after_classify,
         {"extract_job": "extract_job", END: END},
     )
     builder.add_edge("extract_job", "validate_and_score")
@@ -76,6 +90,7 @@ def run_job_extraction(
         "quota_reservation_key": request.quotaReservationKey,
         "attempt_number": request.attemptNumber or 1,
         "correlation_id": correlation_id,
+        "is_valid_job": None,
         "model_name": settings.OPENAI_MODEL,
         "prompt_version": PROMPT_VERSION,
         "llm_attempts": 0,
