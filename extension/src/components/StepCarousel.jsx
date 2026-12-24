@@ -119,7 +119,7 @@ export default function StepCarousel() {
   useEffect(() => {
     const timer = window.setInterval(() => {
       setActiveIndex((prev) => (prev + 1) % STEPS.length);
-    }, 3500);
+    }, 2000);
 
     return () => window.clearInterval(timer);
   }, []);

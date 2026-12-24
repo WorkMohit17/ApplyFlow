@@ -41,6 +41,13 @@ export default function SettingsTab({
     );
   }
 
+  const validResumes = resumes.filter(
+    (item) =>
+      item &&
+      item.parsingStatus !== "FAILED" &&
+      item.parsingStatus !== "WAITING_FOR_CREDITS"
+  );
+
   return (
     <div className="settings-panel">
       <div className="settings-head">
@@ -77,7 +84,7 @@ export default function SettingsTab({
           </div>
         )}
 
-        {isLoading && resumes.length === 0 ? (
+        {isLoading && validResumes.length === 0 ? (
           <div className="dash-empty">
             <div
               className="status-spinner status-spinner--sm"
@@ -85,7 +92,7 @@ export default function SettingsTab({
             />
             <p className="dash-empty-sub">Loading your profiles...</p>
           </div>
-        ) : resumes.length === 0 ? (
+        ) : validResumes.length === 0 ? (
           <div className="dash-empty">
             <p className="dash-empty-title">No Resumes Found</p>
             <p className="dash-empty-sub">
@@ -98,7 +105,7 @@ export default function SettingsTab({
             role="radiogroup"
             aria-label="User Profiles"
           >
-            {resumes.map((item) => {
+            {validResumes.map((item) => {
               const isCurrent = item.id === activeResumeId;
               return (
                 <button

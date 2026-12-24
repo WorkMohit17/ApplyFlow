@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getWalletBalance } from "../../api/billing.js";
 import { API_ENDPOINTS, apiFetch } from "../../config/api.js";
+import { sanitizeUserError } from "../../utils/errorMessages.js";
 import MyProfileTab from "./MyProfileTab.jsx";
 import SettingsTab from "./SettingsTab.jsx";
 import SavedJobsTab from "./SavedJobsTab.jsx";
@@ -83,28 +84,49 @@ export default function DashboardScreen({
         const body = await response.json().catch(() => null);
         if (!response.ok) {
           setResumesError(
-            body?.error?.message || "Unable to fetch resumes for this user."
+            sanitizeUserError(
+              body?.error?.message,
+              "Unable to fetch profiles right now."
+            )
           );
           return;
         }
 
         const rawList = Array.isArray(body?.data) ? body.data : [];
         const list = rawList.filter(
-          (r) => r.parsingStatus !== "WAITING_FOR_CREDITS"
+          (r) =>
+            r.parsingStatus !== "WAITING_FOR_CREDITS" &&
+            r.parsingStatus !== "FAILED"
         );
         setResumes(list);
 
         if (selectResumeId) {
-          onSelectResumeId(selectResumeId);
-        } else if (!activeResumeId && list.length > 0) {
-          const defaultActive =
-            list.find((r) => r.isActiveProfile) || list[0];
-          if (defaultActive?.id) {
-            onSelectResumeId(defaultActive.id);
+          const selectedValid = list.some((r) => r.id === selectResumeId);
+          if (selectedValid) {
+            onSelectResumeId(selectResumeId);
+          } else if (list.length > 0) {
+            const defaultActive =
+              list.find((r) => r.isActiveProfile) || list[0];
+            onSelectResumeId(defaultActive?.id || null);
+          } else {
+            onSelectResumeId(null);
+          }
+        } else {
+          const activeInList = list.some((r) => r.id === activeResumeId);
+          if (!activeInList) {
+            if (list.length > 0) {
+              const defaultActive =
+                list.find((r) => r.isActiveProfile) || list[0];
+              if (defaultActive?.id) {
+                onSelectResumeId(defaultActive.id);
+              }
+            } else if (activeResumeId) {
+              onSelectResumeId(null);
+            }
           }
         }
       } catch {
-        setResumesError("Could not connect to the server to load resumes.");
+        setResumesError("Unable to connect right now. Please try again.");
       } finally {
         setIsLoadingResumes(false);
       }
@@ -223,6 +245,10 @@ export default function DashboardScreen({
     );
   };
 
+  const contentViewKey = `${activeTab}:${
+    selectedSavedJob?.id || ""
+  }:${selectedApplicationId || ""}`;
+
   return (
     <main className="dashboard-shell">
       <aside className="dashboard-sidebar" aria-label="Dashboard navigation">
@@ -270,7 +296,11 @@ export default function DashboardScreen({
         </div>
       </aside>
 
-      <section className="dashboard-content">{renderContent()}</section>
+      <section className="dashboard-content">
+        <div key={contentViewKey} className="dash-view-transition">
+          {renderContent()}
+        </div>
+      </section>
     </main>
   );
 }
