@@ -25,6 +25,7 @@ export default function UploadResumeScreen({
   onUploadSuccess,
   embedded = false,
   onCancel,
+  onUploadingChange,
 }) {
   const [selectedFile, setSelectedFile] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -72,6 +73,7 @@ export default function UploadResumeScreen({
     formData.append("file", selectedFile);
 
     setIsUploading(true);
+    onUploadingChange?.(true);
     try {
       const response = await apiFetch(API_ENDPOINTS.RESUMES.UPLOAD, {
         method: "POST",
@@ -113,6 +115,7 @@ export default function UploadResumeScreen({
       setErrorMsg("Unable to connect right now. Please try again.");
     } finally {
       setIsUploading(false);
+      onUploadingChange?.(false);
     }
   };
 
@@ -127,6 +130,7 @@ export default function UploadResumeScreen({
             type="button"
             className="back-btn"
             onClick={onCancel}
+            disabled={isUploading}
             aria-label="Back to settings"
           >
             <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -154,17 +158,25 @@ export default function UploadResumeScreen({
         <div
           className={`dropzone ${isDragging ? "dropzone--active" : ""} ${
             selectedFile ? "dropzone--selected" : ""
-          }`}
-          onClick={() => fileInputRef.current?.click()}
+          } ${isUploading ? "dropzone--disabled" : ""}`}
+          onClick={() => !isUploading && fileInputRef.current?.click()}
           onDragOver={(e) => {
             e.preventDefault();
-            setIsDragging(true);
+            if (!isUploading) setIsDragging(true);
           }}
           onDragLeave={() => setIsDragging(false)}
-          onDrop={handleDrop}
+          onDrop={(e) => {
+            if (isUploading) {
+              e.preventDefault();
+              return;
+            }
+            handleDrop(e);
+          }}
           role="button"
-          tabIndex={0}
+          tabIndex={isUploading ? -1 : 0}
+          aria-disabled={isUploading}
           onKeyDown={(e) => {
+            if (isUploading) return;
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
               fileInputRef.current?.click();

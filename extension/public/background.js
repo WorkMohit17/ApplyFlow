@@ -365,3 +365,84 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     setBadge("ERR", "#DC2626");
   }
 });
+
+chrome.runtime.onMessage?.addListener((message, sender, sendResponse) => {
+  if (message?.type === "CLOSE_CURRENT_TAB" && sender?.tab?.id) {
+    chrome.tabs.remove(sender.tab.id).catch(() => {});
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (message?.type !== "OPEN_HOSTED_CHECKOUT" || !message?.url || !message?.payload) {
+    return undefined;
+  }
+
+  (async () => {
+    try {
+      const tab = await chrome.tabs.create({ url: message.url });
+      if (!tab?.id) {
+        sendResponse({ ok: false });
+        return;
+      }
+
+      const targetTabId = tab.id;
+      let injected = false;
+
+      const injectPayload = async () => {
+        if (injected) return;
+        injected = true;
+        try {
+          await chrome.scripting.executeScript({
+            target: { tabId: targetTabId },
+            func: (data) => {
+              window.sessionStorage.setItem(
+                "applyflow_checkout_payload",
+                JSON.stringify(data)
+              );
+              if (!window.__applyflowCloseBridgeInstalled) {
+                window.__applyflowCloseBridgeInstalled = true;
+                window.addEventListener("message", (event) => {
+                  if (
+                    event.source === window &&
+                    event.data?.type === "APPLYFLOW_CLOSE_TAB"
+                  ) {
+                    chrome.runtime.sendMessage({ type: "CLOSE_CURRENT_TAB" });
+                  }
+                });
+              }
+              window.dispatchEvent(new CustomEvent("applyflow:checkout-ready"));
+            },
+            args: [message.payload],
+          });
+        } catch {
+          // Ignore if tab was closed before load completed.
+        }
+      };
+
+      const handleUpdated = (tabId, changeInfo) => {
+        if (tabId === targetTabId && changeInfo.status === "complete") {
+          chrome.tabs.onUpdated.removeListener(handleUpdated);
+          injectPayload();
+        }
+      };
+
+      chrome.tabs.onUpdated.addListener(handleUpdated);
+      // Fallback in case the tab completed before listener attached
+      setTimeout(() => {
+        chrome.tabs.get(targetTabId, (currentTab) => {
+          if (chrome.runtime.lastError || !currentTab) return;
+          if (currentTab.status === "complete") {
+            chrome.tabs.onUpdated.removeListener(handleUpdated);
+            injectPayload();
+          }
+        });
+      }, 600);
+
+      sendResponse({ ok: true, tabId: targetTabId });
+    } catch {
+      sendResponse({ ok: false });
+    }
+  })();
+
+  return true;
+});

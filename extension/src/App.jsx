@@ -36,8 +36,13 @@ export default function App() {
   const [resumeMeta, setResumeMeta] = useState(null);
   const [dashboardTab, setDashboardTab] = useState("home");
   const [activeResumeId, setActiveResumeId] = useState(null);
+  const [theme, setTheme] = useState("light");
   const [isSessionExpired, setIsSessionExpired] = useState(false);
   const fetchingUserRef = useRef(false);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
 
   useEffect(() => {
     let active = true;
@@ -63,6 +68,9 @@ export default function App() {
         if (saved.resumeMeta) setResumeMeta(saved.resumeMeta);
         if (saved.dashboardTab) setDashboardTab(saved.dashboardTab);
         if (saved.activeResumeId) setActiveResumeId(saved.activeResumeId);
+        if (saved.theme === "dark" || saved.theme === "light") {
+          setTheme(saved.theme);
+        }
       }
       setIsHydrated(true);
     });
@@ -88,6 +96,7 @@ export default function App() {
       resumeMeta,
       dashboardTab,
       activeResumeId,
+      theme,
     });
   }, [
     isHydrated,
@@ -103,6 +112,7 @@ export default function App() {
     resumeMeta,
     dashboardTab,
     activeResumeId,
+    theme,
   ]);
 
   const fetchCurrentUser = async (fallbackEmail = "") => {
@@ -296,6 +306,10 @@ export default function App() {
           onTabChange={setDashboardTab}
           activeResumeId={activeResumeId}
           onSelectResumeId={setActiveResumeId}
+          theme={theme}
+          onToggleTheme={() =>
+            setTheme((prev) => (prev === "dark" ? "light" : "dark"))
+          }
           onLogoutSuccess={handleSignOut}
         />
       );

@@ -1346,15 +1346,45 @@ body {
 .profile-option {
   width: 100%;
   display: flex;
-  align-items: flex-start;
-  gap: 11px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   padding: 12px 14px;
   text-align: left;
   background: #ffffff;
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
-  cursor: pointer;
   transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.profile-option-action {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+.btn-set-active {
+  padding: 6px 12px;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease,
+    transform 150ms ease;
+}
+
+.btn-set-active:hover {
+  background: #dbeafe;
+  border-color: #93c5fd;
+  transform: translateY(-1px);
+}
+
+.btn-set-active:active {
+  transform: scale(0.97);
 }
 
 .profile-option:hover {
@@ -1821,6 +1851,12 @@ body {
   color: var(--text-muted);
 }
 
+.btn-view-details:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+
 .job-card-actions {
   flex-shrink: 0;
 }
@@ -1852,10 +1888,15 @@ body {
 }
 
 .job-details-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  padding: 6px 0;
+  background: var(--bg-page);
 }
 
 .job-external-link {
@@ -1967,6 +2008,12 @@ body {
   font-size: 0.78rem;
   line-height: 1.55;
   color: var(--text-secondary);
+}
+
+.btn-view-details:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
 }
 
 .job-card-actions {
@@ -2436,15 +2483,15 @@ body {
   cursor: not-allowed;
 }
 
-/* Confirmation Delete Modal */
+/* Confirmation Delete Modal (aligned to top) */
 .modal-backdrop {
   position: fixed;
   inset: 0;
   z-index: 60;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  padding: 20px;
+  padding: 28px 20px 20px;
   background: rgba(15, 23, 42, 0.48);
   backdrop-filter: blur(2px);
 }
@@ -3385,16 +3432,20 @@ body {
   cursor: default;
 }
 
-/* Transactions Table */
+/* Transactions / Order History Table */
 .tx-table-wrap {
   background: #ffffff;
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
 }
 
 .tx-table {
   width: 100%;
+  min-width: 580px;
   border-collapse: collapse;
   font-size: 0.74rem;
 }
@@ -4211,6 +4262,869 @@ body {
 
 .session-expired-icon {
   animation: af-float 2.6s ease-in-out infinite;
+}
+
+.dashboard-sidebar--locked {
+  opacity: 0.55;
+  pointer-events: none;
+  user-select: none;
+}
+
+.dropzone--disabled {
+  opacity: 0.65;
+  pointer-events: none;
+  cursor: not-allowed;
+}
+
+.home-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Colourful Processing Strip Loader */
+@keyframes af-strip-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+.af-color-strip-loader {
+  width: 100%;
+  height: 8px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    #1668ff 0%,
+    #0284c7 24%,
+    #059669 52%,
+    #f59e0b 78%,
+    #ea580c 90%,
+    #1668ff 100%
+  );
+  background-size: 200% 100%;
+  animation: af-strip-flow 1.3s linear infinite;
+  box-shadow: 0 2px 10px -2px rgba(5, 150, 105, 0.35);
+}
+
+.af-color-strip-loader--card {
+  width: 130px;
+  height: 6px;
+}
+
+.capture-banner-text--full {
+  flex: 1;
+  min-width: 0;
+}
+
+.processing-strip-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.processing-strip-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: inherit;
+}
+
+.comparison-polling-box--strip {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+/* Profile Switch Full-Extension Refresh Animation */
+@keyframes af-shell-refresh {
+  0% {
+    opacity: 0.45;
+    transform: scale(0.985);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.005);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes af-refresh-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.dashboard-shell {
+  position: relative;
+}
+
+.dashboard-shell--refreshing {
+  animation: af-shell-refresh 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.extension-refresh-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3.5px;
+  z-index: 80;
+  overflow: hidden;
+  background: rgba(37, 99, 235, 0.14);
+}
+
+.extension-refresh-bar::after {
+  content: "";
+  display: block;
+  width: 65%;
+  height: 100%;
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    #1668ff 0%,
+    #059669 50%,
+    #f97316 100%
+  );
+  animation: af-refresh-sweep 680ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Dark Mode Toggle in Settings */
+.settings-theme-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.theme-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px 5px 5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9999px;
+  background: #f8fafc;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+.theme-switch-track {
+  position: relative;
+  width: 40px;
+  height: 22px;
+  border-radius: 9999px;
+  background: #cbd5e1;
+  transition: background-color 200ms ease;
+}
+
+.theme-switch--dark .theme-switch-track {
+  background: linear-gradient(90deg, #2563eb 0%, #7c3aed 100%);
+}
+
+.theme-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.65rem;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.25);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.theme-switch--dark .theme-switch-thumb {
+  transform: translateX(18px);
+}
+
+/* ==========================================================================
+   Dark Mode Theme Across Complete Extension
+   ========================================================================== */
+:root[data-theme="dark"] {
+  --bg-page: #0b1120;
+  --bg-surface: #111827;
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --border-subtle: #1e293b;
+  --brand-blue: #60a5fa;
+  --brand-blue-hover: #93c5fd;
+  color-scheme: dark;
+}
+
+[data-theme="dark"] body {
+  background-color: #0b1120;
+  color: #f1f5f9;
+}
+
+[data-theme="dark"] .popup {
+  background: radial-gradient(
+      circle at 92% 8%,
+      rgba(249, 115, 22, 0.16),
+      transparent 44%
+    ),
+    radial-gradient(
+      circle at 8% 12%,
+      rgba(37, 99, 235, 0.22),
+      transparent 46%
+    ),
+    radial-gradient(
+      circle at 18% 88%,
+      rgba(16, 185, 129, 0.15),
+      transparent 46%
+    ),
+    linear-gradient(180deg, #0b1120 0%, #0f172a 100%);
+}
+
+[data-theme="dark"] .popup--auth,
+[data-theme="dark"] .popup--verified {
+  background: radial-gradient(
+      circle at 95% 6%,
+      rgba(249, 115, 22, 0.14),
+      transparent 42%
+    ),
+    radial-gradient(
+      circle at 5% 14%,
+      rgba(37, 99, 235, 0.2),
+      transparent 44%
+    ),
+    linear-gradient(180deg, #0f172a 0%, #0b1120 100%);
+}
+
+[data-theme="dark"] .hero-title,
+[data-theme="dark"] .auth-title,
+[data-theme="dark"] .cta-title {
+  background: linear-gradient(120deg, #ffffff 0%, #bfdbfe 55%, #ddd6fe 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+[data-theme="dark"] .hero-subtitle {
+  background: linear-gradient(
+    90deg,
+    #60a5fa 0%,
+    #c084fc 33%,
+    #34d399 66%,
+    #fb923c 100%
+  );
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+[data-theme="dark"] .section-heading {
+  background: linear-gradient(90deg, #93c5fd 0%, #c4b5fd 50%, #fdba74 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+[data-theme="dark"] .signin-link,
+[data-theme="dark"] .inline-link,
+[data-theme="dark"] .job-external-link,
+[data-theme="dark"] .breakdown-suggestion {
+  color: #93c5fd;
+  background: none;
+  -webkit-background-clip: initial;
+  background-clip: initial;
+}
+
+[data-theme="dark"] .hero-description,
+[data-theme="dark"] .cta-description,
+[data-theme="dark"] .auth-subtitle,
+[data-theme="dark"] .dash-page-sub,
+[data-theme="dark"] .step-description,
+[data-theme="dark"] .terms-text,
+[data-theme="dark"] .auth-signin-prompt,
+[data-theme="dark"] .remember-label,
+[data-theme="dark"] .signin-prompt,
+[data-theme="dark"] .dropzone-hint,
+[data-theme="dark"] .polling-note,
+[data-theme="dark"] .comparison-sub,
+[data-theme="dark"] .comparison-text,
+[data-theme="dark"] .breakdown-evidence,
+[data-theme="dark"] .job-description-body p,
+[data-theme="dark"] .resume-summary,
+[data-theme="dark"] .resume-contact-row,
+[data-theme="dark"] .profile-option-meta,
+[data-theme="dark"] .plan-desc,
+[data-theme="dark"] .activity-desc,
+[data-theme="dark"] .modal-message,
+[data-theme="dark"] .session-expired-text,
+[data-theme="dark"] .dash-empty-sub,
+[data-theme="dark"] .analytics-empty,
+[data-theme="dark"] .analytics-row-meta {
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .brand-name,
+[data-theme="dark"] .sidebar-brand-name,
+[data-theme="dark"] .step-title,
+[data-theme="dark"] .form-label,
+[data-theme="dark"] .dash-page-title,
+[data-theme="dark"] .settings-property-title,
+[data-theme="dark"] .profile-option-name,
+[data-theme="dark"] .analytics-card-title,
+[data-theme="dark"] .analytics-row-name,
+[data-theme="dark"] .kpi-value,
+[data-theme="dark"] .job-card-title,
+[data-theme="dark"] .job-detail-title,
+[data-theme="dark"] .app-tracker-title,
+[data-theme="dark"] .resume-name,
+[data-theme="dark"] .comparison-heading,
+[data-theme="dark"] .breakdown-skill,
+[data-theme="dark"] .plan-name,
+[data-theme="dark"] .plan-price,
+[data-theme="dark"] .wallet-big-val,
+[data-theme="dark"] .tx-desc,
+[data-theme="dark"] .activity-title,
+[data-theme="dark"] .modal-title,
+[data-theme="dark"] .session-expired-title,
+[data-theme="dark"] .dash-empty-title,
+[data-theme="dark"] .dropzone-title,
+[data-theme="dark"] .dropzone-filename,
+[data-theme="dark"] .apply-picker-title {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .form-input,
+[data-theme="dark"] .otp-box,
+[data-theme="dark"] .filter-select,
+[data-theme="dark"] .filter-search,
+[data-theme="dark"] .analytics-search {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .form-input::placeholder,
+[data-theme="dark"] .filter-search::placeholder,
+[data-theme="dark"] .analytics-search::placeholder {
+  color: #94a3b8;
+}
+
+[data-theme="dark"] .input-icon,
+[data-theme="dark"] .eye-toggle,
+[data-theme="dark"] .tx-date,
+[data-theme="dark"] .tx-muted-dash,
+[data-theme="dark"] .pagination-label,
+[data-theme="dark"] .kpi-label,
+[data-theme="dark"] .activity-time,
+[data-theme="dark"] .resend-countdown,
+[data-theme="dark"] .job-card-company {
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .dropzone-title span,
+[data-theme="dark"] .resume-headline,
+[data-theme="dark"] .job-detail-company,
+[data-theme="dark"] .wallet-big-val--primary,
+[data-theme="dark"] .plan-credits,
+[data-theme="dark"] .app-tracker-company {
+  color: #93c5fd;
+}
+
+[data-theme="dark"] .plan-bonus,
+[data-theme="dark"] .tx-amount--pos {
+  color: #34d399;
+}
+
+[data-theme="dark"] .tx-amount--neg,
+[data-theme="dark"] .order-failure-reason,
+[data-theme="dark"] .order-failure-reason--actions,
+[data-theme="dark"] .field-error {
+  color: #fca5a5;
+}
+
+[data-theme="dark"] .resume-section-title {
+  color: #e2e8f0;
+  border-bottom-color: #1e293b;
+}
+
+[data-theme="dark"] .dashboard-shell {
+  background: #0b1120;
+}
+
+[data-theme="dark"] .dashboard-sidebar,
+[data-theme="dark"] .carousel-viewport,
+[data-theme="dark"] .analytics-card,
+[data-theme="dark"] .settings-property-card,
+[data-theme="dark"] .profile-option,
+[data-theme="dark"] .job-card,
+[data-theme="dark"] .app-card,
+[data-theme="dark"] .job-detail-card,
+[data-theme="dark"] .comparison-card,
+[data-theme="dark"] .apply-picker-card,
+[data-theme="dark"] .resume-sheet,
+[data-theme="dark"] .resume-section-card,
+[data-theme="dark"] .wallet-table-card,
+[data-theme="dark"] .plan-card,
+[data-theme="dark"] .tx-table-wrap,
+[data-theme="dark"] .modal-card,
+[data-theme="dark"] .session-expired-card,
+[data-theme="dark"] .app-tracker-hero,
+[data-theme="dark"] .app-overview-card,
+[data-theme="dark"] .breakdown-row,
+[data-theme="dark"] .comparison-polling-box,
+[data-theme="dark"] .comparison-list-box {
+  background: #111827;
+  border-color: #1e293b;
+  color: #f1f5f9;
+}
+
+[data-theme="dark"] .analytics-row,
+[data-theme="dark"] .apply-picker-option,
+[data-theme="dark"] .resume-entry-card,
+[data-theme="dark"] .resume-viewer-topbar {
+  background: #1e293b;
+  border-color: #334155;
+  color: #f1f5f9;
+}
+
+[data-theme="dark"] .apply-picker-option--selected {
+  background: rgba(37, 99, 235, 0.22);
+  border-color: #60a5fa;
+}
+
+[data-theme="dark"] .comparison-list-box--good {
+  background: rgba(6, 78, 59, 0.28);
+  border-color: rgba(16, 185, 129, 0.4);
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .comparison-list-box--gap {
+  background: rgba(124, 45, 18, 0.28);
+  border-color: rgba(249, 115, 22, 0.4);
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .comparison-list-title,
+[data-theme="dark"] .resume-bullets,
+[data-theme="dark"] .resume-bullets li {
+  color: #f1f5f9;
+}
+
+[data-theme="dark"] .metric-tile--primary {
+  background: rgba(30, 58, 138, 0.35);
+  border-color: rgba(96, 165, 250, 0.45);
+  color: #bfdbfe;
+}
+
+[data-theme="dark"] .metric-tile--matched {
+  background: rgba(6, 78, 59, 0.35);
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #a7f3d0;
+}
+
+[data-theme="dark"] .metric-tile--partial {
+  background: rgba(120, 53, 15, 0.35);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+
+[data-theme="dark"] .metric-tile--missing {
+  background: rgba(127, 29, 29, 0.35);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+
+[data-theme="dark"] .metric-label {
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .breakdown-tab {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .breakdown-tab--active {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .breakdown-status--matched,
+[data-theme="dark"] .resume-score-badge,
+[data-theme="dark"] .order-status-pill--success {
+  background: rgba(6, 78, 59, 0.45);
+  color: #6ee7b7;
+}
+
+[data-theme="dark"] .breakdown-status--partial,
+[data-theme="dark"] .order-status-pill--pending,
+[data-theme="dark"] .order-status-pill--initiated {
+  background: rgba(120, 53, 15, 0.45);
+  color: #fde68a;
+}
+
+[data-theme="dark"] .breakdown-status--missing,
+[data-theme="dark"] .order-status-pill--failed {
+  background: rgba(127, 29, 29, 0.45);
+  color: #fca5a5;
+}
+
+[data-theme="dark"] .order-status-pill--canceled {
+  background: #1e293b;
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .job-detail-chip,
+[data-theme="dark"] .resume-exp-badge,
+[data-theme="dark"] .job-skill-pill--pref,
+[data-theme="dark"] .status-file-pill,
+[data-theme="dark"] .job-meta-status {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .job-skill-pill--high,
+[data-theme="dark"] .job-skill-pill--req,
+[data-theme="dark"] .job-pill--saved,
+[data-theme="dark"] .app-tracker-status,
+[data-theme="dark"] .app-subtab--active {
+  background: rgba(30, 58, 138, 0.42);
+  border-color: rgba(96, 165, 250, 0.4);
+  color: #bfdbfe;
+}
+
+[data-theme="dark"] .job-pill--applied {
+  background: rgba(6, 78, 59, 0.42);
+  color: #6ee7b7;
+}
+
+[data-theme="dark"] .job-pill--credits {
+  background: rgba(124, 45, 18, 0.45);
+  color: #fdba74;
+}
+
+[data-theme="dark"] .billing-banner--info,
+[data-theme="dark"] .capture-banner--info {
+  background: rgba(30, 58, 138, 0.35);
+  border-color: rgba(96, 165, 250, 0.4);
+  color: #dbeafe;
+}
+
+[data-theme="dark"] .billing-banner--success,
+[data-theme="dark"] .capture-banner--success {
+  background: rgba(6, 78, 59, 0.35);
+  border-color: rgba(52, 211, 153, 0.4);
+  color: #d1fae5;
+}
+
+[data-theme="dark"] .billing-banner--warn,
+[data-theme="dark"] .capture-banner--warning,
+[data-theme="dark"] .wallet-reserved-bar {
+  background: rgba(120, 53, 15, 0.35);
+  border-color: rgba(251, 191, 36, 0.4);
+  color: #fef3c7;
+}
+
+[data-theme="dark"] .billing-banner--error,
+[data-theme="dark"] .capture-banner--error {
+  background: rgba(127, 29, 29, 0.35);
+  border-color: rgba(248, 113, 113, 0.4);
+  color: #fee2e2;
+}
+
+[data-theme="dark"] .resume-header,
+[data-theme="dark"] .wallet-big-table th,
+[data-theme="dark"] .wallet-big-table th + th,
+[data-theme="dark"] .wallet-big-table td + td {
+  border-color: #1e293b;
+}
+
+[data-theme="dark"] .analytics-skill-pill--missing {
+  background: rgba(127, 29, 29, 0.35);
+  border-color: rgba(248, 113, 113, 0.4);
+  color: #fecaca;
+}
+
+[data-theme="dark"] .session-expired-icon {
+  background: rgba(234, 88, 12, 0.2);
+}
+
+[data-theme="dark"] .cta-section {
+  background: linear-gradient(
+    145deg,
+    rgba(17, 24, 39, 0.96) 0%,
+    rgba(30, 41, 59, 0.95) 100%
+  );
+  border-color: #334155;
+}
+
+[data-theme="dark"] .step-slide--resume {
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.16), #111827);
+}
+
+[data-theme="dark"] .step-slide--save {
+  background: linear-gradient(135deg, rgba(249, 115, 22, 0.16), #111827);
+}
+
+[data-theme="dark"] .step-slide--analyze {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), #111827);
+}
+
+[data-theme="dark"] .sidebar-tab:hover {
+  background: #1e293b;
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .sidebar-tab--active {
+  background: rgba(37, 99, 235, 0.22);
+  color: #93c5fd;
+}
+
+[data-theme="dark"] .sidebar-logout {
+  border-color: #7f1d1d;
+  background: rgba(127, 29, 29, 0.2);
+  color: #fca5a5;
+}
+
+[data-theme="dark"] .sidebar-logout:hover:not(:disabled) {
+  background: rgba(127, 29, 29, 0.35);
+}
+
+[data-theme="dark"] .input-wrap,
+[data-theme="dark"] .otp-box,
+[data-theme="dark"] .filter-select,
+[data-theme="dark"] .filter-search,
+[data-theme="dark"] .analytics-search,
+[data-theme="dark"] .theme-switch,
+[data-theme="dark"] .btn-view-details,
+[data-theme="dark"] .btn-view-resume,
+[data-theme="dark"] .btn-table-action,
+[data-theme="dark"] .btn-secondary-outline,
+[data-theme="dark"] .btn-plan-free,
+[data-theme="dark"] .btn-modal-cancel,
+[data-theme="dark"] .back-btn {
+  background: #1e293b;
+  border-color: #334155;
+  color: #f1f5f9;
+}
+
+[data-theme="dark"] .back-btn:hover,
+[data-theme="dark"] .btn-view-details:hover:not(:disabled),
+[data-theme="dark"] .btn-view-resume:hover:not(:disabled),
+[data-theme="dark"] .btn-table-action:hover:not(:disabled),
+[data-theme="dark"] .btn-secondary-outline:hover {
+  background: #334155;
+  border-color: #475569;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .dropzone {
+  background: linear-gradient(
+    145deg,
+    rgba(30, 41, 59, 0.9) 0%,
+    rgba(17, 24, 39, 0.95) 100%
+  );
+  border-color: #4f46e5;
+}
+
+[data-theme="dark"] .dropzone--selected {
+  background: linear-gradient(
+    145deg,
+    rgba(6, 78, 59, 0.35) 0%,
+    rgba(17, 24, 39, 0.95) 100%
+  );
+  border-color: #10b981;
+}
+
+[data-theme="dark"] .kpi-card {
+  background: #111827;
+  border-color: #1e293b;
+}
+
+[data-theme="dark"] .kpi-card--blue {
+  background: linear-gradient(145deg, rgba(37, 99, 235, 0.2), #111827);
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+[data-theme="dark"] .kpi-card--green {
+  background: linear-gradient(145deg, rgba(16, 185, 129, 0.2), #111827);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+[data-theme="dark"] .kpi-card--amber {
+  background: linear-gradient(145deg, rgba(245, 158, 11, 0.2), #111827);
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+[data-theme="dark"] .kpi-card--slate {
+  background: linear-gradient(145deg, rgba(148, 163, 184, 0.16), #111827);
+  border-color: #334155;
+}
+
+[data-theme="dark"] .wallet-pill {
+  background: rgba(37, 99, 235, 0.2);
+  border-color: rgba(59, 130, 246, 0.45);
+  color: #93c5fd;
+}
+
+[data-theme="dark"] .wallet-big-table th,
+[data-theme="dark"] .tx-table th,
+[data-theme="dark"] .table-pagination,
+[data-theme="dark"] .app-tracker-stat,
+[data-theme="dark"] .metric-tile {
+  background: #0f172a;
+  border-color: #1e293b;
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .tx-table td {
+  border-bottom-color: #1e293b;
+}
+
+[data-theme="dark"] .tx-table tbody tr:hover {
+  background-color: #1e293b;
+}
+
+[data-theme="dark"] .profile-option--active {
+  background: rgba(37, 99, 235, 0.16);
+  border-color: #3b82f6;
+}
+
+[data-theme="dark"] .btn-set-active {
+  background: rgba(37, 99, 235, 0.22);
+  border-color: rgba(96, 165, 250, 0.45);
+  color: #93c5fd;
+}
+
+[data-theme="dark"] .btn-set-active:hover {
+  background: rgba(37, 99, 235, 0.35);
+}
+
+[data-theme="dark"] .current-profile-badge {
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+}
+
+[data-theme="dark"] .analytics-skill-pill,
+[data-theme="dark"] .job-meta-tag,
+[data-theme="dark"] .skill-tag,
+[data-theme="dark"] .activity-badge {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .job-detail-header,
+[data-theme="dark"] .resume-header-card,
+[data-theme="dark"] .sidebar-brand,
+[data-theme="dark"] .auth-divider {
+  border-color: #1e293b;
+}
+
+[data-theme="dark"] .api-error-box {
+  background: rgba(127, 29, 29, 0.28);
+  border-color: #991b1b;
+}
+
+[data-theme="dark"] .api-error-item {
+  color: #fca5a5;
+}
+
+[data-theme="dark"] .btn-delete-sm {
+  background: rgba(127, 29, 29, 0.25);
+  border-color: #991b1b;
+  color: #fca5a5;
+}
+
+[data-theme="dark"] .btn-delete-sm:hover:not(:disabled) {
+  background: rgba(127, 29, 29, 0.42);
+}
+
+[data-theme="dark"] .embedded-panel,
+[data-theme="dark"] .job-brief-card,
+[data-theme="dark"] .scanner-doc {
+  background: #111827;
+  border-color: #1e293b;
+  color: #f1f5f9;
+}
+
+[data-theme="dark"] .activity-item,
+[data-theme="dark"] .brief-fact,
+[data-theme="dark"] .resume-skill-pill {
+  background: #1e293b;
+  border-color: #334155;
+  color: #f1f5f9;
+}
+
+[data-theme="dark"] .job-brief-title,
+[data-theme="dark"] .brief-fact-value,
+[data-theme="dark"] .resume-entry-title,
+[data-theme="dark"] .app-tracker-stat-value,
+[data-theme="dark"] .apply-picker-name,
+[data-theme="dark"] .resume-viewer-filename {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .brief-fact-label,
+[data-theme="dark"] .skills-group-label,
+[data-theme="dark"] .resume-entry-sub,
+[data-theme="dark"] .resume-entry-date,
+[data-theme="dark"] .app-tracker-stat-label {
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .job-brief-eyebrow,
+[data-theme="dark"] .resume-proj-link {
+  color: #93c5fd;
+}
+
+[data-theme="dark"] .resume-tech-pill,
+[data-theme="dark"] .count-pill {
+  background: rgba(30, 58, 138, 0.45);
+  border: 1px solid rgba(96, 165, 250, 0.35);
+  color: #bfdbfe;
+}
+
+[data-theme="dark"] .status-state-pill--completed {
+  background: rgba(6, 78, 59, 0.45);
+  color: #6ee7b7;
+}
+
+[data-theme="dark"] .status-state-pill--pending,
+[data-theme="dark"] .status-state-pill--processing {
+  background: rgba(30, 58, 138, 0.45);
+  color: #bfdbfe;
+}
+
+[data-theme="dark"] .status-state-pill--failed {
+  background: rgba(127, 29, 29, 0.45);
+  color: #fca5a5;
+}
+
+[data-theme="dark"] .btn-refresh-sm {
+  background: #1e293b;
+  border-color: #334155;
+  color: #f1f5f9;
+}
+
+[data-theme="dark"] .btn-refresh-sm:hover {
+  background: #334155;
+  color: #ffffff;
 }
 
 @media (prefers-reduced-motion: reduce) {

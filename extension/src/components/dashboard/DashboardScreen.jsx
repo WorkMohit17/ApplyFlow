@@ -26,6 +26,8 @@ export default function DashboardScreen({
   onTabChange,
   activeResumeId,
   onSelectResumeId,
+  theme = "light",
+  onToggleTheme,
   onLogoutSuccess,
 }) {
   const [resumes, setResumes] = useState([]);
@@ -36,6 +38,9 @@ export default function DashboardScreen({
   const [selectedApplicationId, setSelectedApplicationId] = useState(null);
   const [walletBalance, setWalletBalance] = useState(null);
   const [walletStatusCode, setWalletStatusCode] = useState(null);
+  const [isSidebarLocked, setIsSidebarLocked] = useState(false);
+  const [isProfileRefreshing, setIsProfileRefreshing] = useState(false);
+  const [profileRefreshKey, setProfileRefreshKey] = useState(0);
 
   const loadWalletBalance = useCallback(async () => {
     if (!userProfile?.id) return null;
@@ -153,7 +158,23 @@ export default function DashboardScreen({
     }
   };
 
+  const handleSelectActiveProfile = useCallback(
+    (item) => {
+      if (!item?.id || item.id === activeResumeId) return;
+      onSelectResumeId(item.id);
+      setIsProfileRefreshing(true);
+      setProfileRefreshKey((k) => k + 1);
+      loadWalletBalance();
+      window.dispatchEvent(new CustomEvent("applyflow:analytics-updated"));
+      window.setTimeout(() => {
+        setIsProfileRefreshing(false);
+      }, 750);
+    },
+    [activeResumeId, onSelectResumeId, loadWalletBalance]
+  );
+
   const handleTabClick = (tabId) => {
+    if (isSidebarLocked) return;
     setSelectedSavedJob(null);
     setSelectedApplicationId(null);
     onTabChange(tabId);
@@ -216,8 +237,11 @@ export default function DashboardScreen({
           activeResumeId={activeResumeId}
           isLoading={isLoadingResumes}
           errorMsg={resumesError}
-          onSelectProfile={(item) => onSelectResumeId(item.id)}
+          onSelectProfile={handleSelectActiveProfile}
           onRefresh={loadResumes}
+          onUploadLockChange={setIsSidebarLocked}
+          theme={theme}
+          onToggleTheme={onToggleTheme}
         />
       );
     }
@@ -250,8 +274,21 @@ export default function DashboardScreen({
   }:${selectedApplicationId || ""}`;
 
   return (
-    <main className="dashboard-shell">
-      <aside className="dashboard-sidebar" aria-label="Dashboard navigation">
+    <main
+      key={profileRefreshKey}
+      className={`dashboard-shell ${
+        isProfileRefreshing ? "dashboard-shell--refreshing" : ""
+      }`}
+    >
+      {isProfileRefreshing && (
+        <div className="extension-refresh-bar" aria-hidden="true" />
+      )}
+      <aside
+        className={`dashboard-sidebar ${
+          isSidebarLocked ? "dashboard-sidebar--locked" : ""
+        }`}
+        aria-label="Dashboard navigation"
+      >
         <div className="sidebar-brand">
           <img
             src="assets/logo.png"
@@ -268,18 +305,13 @@ export default function DashboardScreen({
             <button
               key={item.id}
               type="button"
+              disabled={isSidebarLocked}
               className={`sidebar-tab ${
                 activeTab === item.id ? "sidebar-tab--active" : ""
               }`}
               onClick={() => handleTabClick(item.id)}
             >
               <span>{item.label}</span>
-              {item.id === "buy-credits" &&
-                typeof walletBalance?.totalAvailableCredits === "number" && (
-                  <span className="sidebar-credit-badge">
-                    {walletBalance.totalAvailableCredits}
-                  </span>
-                )}
             </button>
           ))}
         </nav>
@@ -289,7 +321,7 @@ export default function DashboardScreen({
             type="button"
             className="sidebar-logout"
             onClick={handleLogout}
-            disabled={isLoggingOut}
+            disabled={isLoggingOut || isSidebarLocked}
           >
             {isLoggingOut ? "Logging out..." : "Logout"}
           </button>

@@ -97,6 +97,9 @@ export default function JobDetailsTab({
       if (response.status === 204 || response.ok) {
         setShowDeleteConfirm(false);
         setIsCloudBursting(true);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("applyflow:analytics-updated"));
+        }
         window.setTimeout(() => {
           if (onDeleted) onDeleted(savedJob.id);
         }, 460);
@@ -153,6 +156,9 @@ export default function JobDetailsTab({
 
       setHasApplied(true);
       setShowResumePicker(false);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("applyflow:analytics-updated"));
+      }
       if (onApplied) onApplied(body?.data);
     } catch {
       setApplyError("Could not connect to the server to submit application.");

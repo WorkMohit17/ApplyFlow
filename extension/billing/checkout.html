@@ -384,112 +384,160 @@
             : base;
         }
 
-        const params = new URLSearchParams(window.location.search);
-        const orderId = Number(params.get("orderId"));
-        const razorpayOrderId = (params.get("razorpayOrderId") || "").trim();
-        const amountInSubunits = Number(params.get("amountInSubunits"));
-        const currency = (params.get("currency") || "INR").trim().toUpperCase();
-        const keyId = (params.get("keyId") || "").trim();
-        const packageName = (params.get("packageName") || "ApplyFlow Credits").trim();
-        const creditsToGrant = Number(params.get("creditsToGrant") || 0);
-        const apiBase = validateApiBase((params.get("apiBase") || "").trim());
-        const prefillName = (params.get("name") || "").trim();
-        const prefillEmail = (params.get("email") || "").trim();
-
-        const isValid =
-          Number.isInteger(orderId) &&
-          orderId > 0 &&
-          Boolean(razorpayOrderId) &&
-          Boolean(keyId) &&
-          Number.isFinite(amountInSubunits) &&
-          amountInSubunits >= 100 &&
-          Boolean(apiBase);
-
-        if (!isValid) {
-          elSummaryBox.classList.add("hidden");
-          setStatus(
-            "error",
-            "Invalid or incomplete checkout link. Please return to the ApplyFlow extension and start your purchase again.",
-            false
-          );
-          showButtons({ close: true });
-          btnClose.addEventListener("click", () => window.close());
-          return;
+        function closeCheckoutTab() {
+          try {
+            window.postMessage(
+              { type: "APPLYFLOW_CLOSE_TAB" },
+              window.location.origin
+            );
+          } catch {
+            // Ignore postMessage errors.
+          }
+          window.close();
         }
 
-        elPackage.textContent = packageName;
-        elCredits.textContent = "+" + creditsToGrant.toLocaleString() + " credits";
-        elOrder.textContent = "#" + orderId;
-        elAmount.textContent = formatSubunits(amountInSubunits, currency);
+        const STORAGE_KEY = "applyflow_checkout_payload";
+        let initialized = false;
+        let waitTimeoutId = null;
 
-        let isVerifying = false;
-        let isSettled = false;
-        let paymentFailedHandled = false;
-        let autoSyncTimer = null;
-
-        async function apiRequestWithRefresh(url, init = {}) {
-          const response = await fetch(url, {
-            ...init,
-            credentials: "include",
-            headers: {
-              "Content-Type": "application/json",
-              ...(init.headers || {}),
-            },
-          });
-
-          if (response.status === 401) {
-            const refreshRes = await fetch(apiBase + "/auth/refresh", {
-              method: "POST",
-              credentials: "include",
-            }).catch(() => null);
-
-            if (refreshRes && (refreshRes.status === 204 || refreshRes.ok)) {
-              return fetch(url, {
-                ...init,
-                credentials: "include",
-                headers: {
-                  "Content-Type": "application/json",
-                  ...(init.headers || {}),
-                },
-              });
-            }
+        function readPayloadFromStorage() {
+          try {
+            const raw = window.sessionStorage.getItem(STORAGE_KEY);
+            return raw ? JSON.parse(raw) : null;
+          } catch {
+            return null;
           }
+        }
+
+        function clearCheckoutStorage() {
+          try {
+            window.sessionStorage.removeItem(STORAGE_KEY);
+          } catch {
+            // Ignore storage errors.
+          }
+        }
+
+        function startCheckoutWithPayload(rawPayload) {
+          if (initialized || !rawPayload) return false;
+
+          const orderId = Number(rawPayload.orderId);
+          const razorpayOrderId = String(rawPayload.razorpayOrderId || "").trim();
+          const amountInSubunits = Number(rawPayload.amountInSubunits);
+          const currency = String(rawPayload.currency || "INR")
+            .trim()
+            .toUpperCase();
+          const keyId = String(rawPayload.keyId || "").trim();
+          const packageName = String(
+            rawPayload.packageName || "ApplyFlow Credits"
+          ).trim();
+          const creditsToGrant = Number(rawPayload.creditsToGrant || 0);
+          const apiBase = validateApiBase(
+            String(rawPayload.apiBase || "").trim()
+          );
+          const prefillName = String(rawPayload.name || "").trim();
+          const prefillEmail = String(rawPayload.email || "").trim();
+
+          const isValid =
+            Number.isInteger(orderId) &&
+            orderId > 0 &&
+            Boolean(razorpayOrderId) &&
+            Boolean(keyId) &&
+            Number.isFinite(amountInSubunits) &&
+            amountInSubunits >= 100 &&
+            Boolean(apiBase);
+
+          if (!isValid) {
+            return false;
+          }
+
+          initialized = true;
+          if (waitTimeoutId !== null) {
+            window.clearTimeout(waitTimeoutId);
+            waitTimeoutId = null;
+          }
+          if (window.location.search) {
+            window.history.replaceState(null, "", window.location.pathname);
+          }
+
+          elSummaryBox.classList.remove("hidden");
+          elPackage.textContent = packageName;
+          elCredits.textContent =
+            "+" + creditsToGrant.toLocaleString() + " credits";
+          elOrder.textContent = "#" + orderId;
+          elAmount.textContent = formatSubunits(amountInSubunits, currency);
+
+          let isVerifying = false;
+          let isSettled = false;
+          let paymentFailedHandled = false;
+          let autoSyncTimer = null;
+
+          async function apiRequestWithRefresh(url, init = {}) {
+            const response = await fetch(url, {
+              ...init,
+              credentials: "include",
+              headers: {
+                "Content-Type": "application/json",
+                ...(init.headers || {}),
+              },
+            });
+
+            if (response.status === 401) {
+              const refreshRes = await fetch(apiBase + "/auth/refresh", {
+                method: "POST",
+                credentials: "include",
+              }).catch(() => null);
+
+              if (refreshRes && (refreshRes.status === 204 || refreshRes.ok)) {
+                return fetch(url, {
+                  ...init,
+                  credentials: "include",
+                  headers: {
+                    "Content-Type": "application/json",
+                    ...(init.headers || {}),
+                  },
+                });
+              }
+            }
 
           return response;
         }
 
-        function handleSettledOrder(order) {
-          if (order?.status === "SUCCESS") {
-            isSettled = true;
-            if (autoSyncTimer !== null) {
-              window.clearTimeout(autoSyncTimer);
-              autoSyncTimer = null;
+          function handleSettledOrder(order) {
+            if (order?.status === "SUCCESS") {
+              isSettled = true;
+              clearCheckoutStorage();
+              if (autoSyncTimer !== null) {
+                window.clearTimeout(autoSyncTimer);
+                autoSyncTimer = null;
+              }
+              const granted = order.creditsToGrant ?? creditsToGrant;
+              setStatus(
+                "success",
+                "Payment successful! +" +
+                  granted +
+                  " credits added. You can close this tab and return to ApplyFlow.",
+                false
+              );
+              showButtons({ close: true });
+              return true;
             }
-            const granted = order.creditsToGrant ?? creditsToGrant;
-            setStatus(
-              "success",
-              "Payment successful! +" +
-                granted +
-                " credits added. You can close this tab and return to ApplyFlow.",
-              false
-            );
-            showButtons({ close: true });
-            return true;
-          }
 
-          if (order?.status === "FAILED" || order?.status === "CANCELED") {
-            setStatus(
-              "error",
-              order.failureReason ||
-                "Payment was not completed (" + order.status + "). You can retry checkout.",
-              false
-            );
-            showButtons({ open: true, sync: true });
-            return true;
-          }
+            if (order?.status === "FAILED" || order?.status === "CANCELED") {
+              clearCheckoutStorage();
+              setStatus(
+                "error",
+                order.failureReason ||
+                  "Payment was not completed (" +
+                    order.status +
+                    "). You can retry checkout.",
+                false
+              );
+              showButtons({ open: true, sync: true });
+              return true;
+            }
 
-          return false;
-        }
+            return false;
+          }
 
         async function runSyncOrder(isAuto = false) {
           if (isSettled) return;
@@ -694,11 +742,53 @@
           rzp.open();
         }
 
-        btnOpen.addEventListener("click", openRazorpayCheckout);
-        btnSync.addEventListener("click", () => runSyncOrder(false));
-        btnClose.addEventListener("click", () => window.close());
+          btnOpen.addEventListener("click", openRazorpayCheckout);
+          btnSync.addEventListener("click", () => runSyncOrder(false));
+          btnClose.addEventListener("click", closeCheckoutTab);
 
-        openRazorpayCheckout();
+          openRazorpayCheckout();
+          return true;
+        }
+
+        function tryInitializeFromStorage() {
+          const stored = readPayloadFromStorage();
+          if (stored) {
+            return startCheckoutWithPayload(stored);
+          }
+          return false;
+        }
+
+        window.addEventListener("applyflow:checkout-ready", () => {
+          tryInitializeFromStorage();
+        });
+
+        window.addEventListener("message", (event) => {
+          if (event.data?.type !== "APPLYFLOW_CHECKOUT_PAYLOAD") return;
+          const payload = event.data.payload;
+          if (!payload) return;
+          try {
+            window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+          } catch {
+            // Ignore storage quota errors.
+          }
+          startCheckoutWithPayload(payload);
+        });
+
+        if (!tryInitializeFromStorage()) {
+          elSummaryBox.classList.add("hidden");
+          setStatus("info", "Preparing secure checkout...", true);
+          showButtons({});
+          waitTimeoutId = window.setTimeout(() => {
+            if (initialized) return;
+            setStatus(
+              "error",
+              "Checkout session not found. Please return to the ApplyFlow extension and start your purchase again.",
+              false
+            );
+            showButtons({ close: true });
+            btnClose.addEventListener("click", closeCheckoutTab);
+          }, 2500);
+        }
       })();
     </script>
   </body>

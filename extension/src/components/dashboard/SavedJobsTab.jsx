@@ -104,6 +104,21 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
     loadSavedJobs();
   }, [loadSavedJobs]);
 
+  const hasProcessingJobs = jobs.some(
+    (job) =>
+      job.extractionStatus === "PROCESSING" ||
+      job.extractionStatus === "PENDING" ||
+      job.extractionStatus === "RECEIVED"
+  );
+
+  useEffect(() => {
+    if (!hasProcessingJobs) return undefined;
+    const timer = window.setInterval(() => {
+      loadSavedJobs();
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [hasProcessingJobs, loadSavedJobs]);
+
   useEffect(() => {
     if (typeof chrome === "undefined" || !chrome.storage?.local) return undefined;
 
@@ -144,49 +159,73 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
         </div>
       </div>
 
-      {captureBanner && (
-        <div
-          className={`capture-banner ${
-            captureBanner.outOfCredits ||
-            captureBanner.extractionStatus === "WAITING_FOR_CREDITS"
-              ? "capture-banner--warning"
-              : captureBanner.extractionStatus === "FAILED"
-              ? "capture-banner--error"
-              : captureBanner.extractionStatus === "COMPLETED"
-              ? "capture-banner--success"
-              : "capture-banner--info"
-          }`}
-          role="status"
-        >
-          <div className="capture-banner-text">
-            <strong>
-              {captureBanner.outOfCredits ||
+      {captureBanner && (() => {
+        const isBannerProcessing =
+          !captureBanner.outOfCredits &&
+          (captureBanner.extractionStatus === "RECEIVED" ||
+            captureBanner.extractionStatus === "PENDING" ||
+            captureBanner.extractionStatus === "PROCESSING");
+
+        return (
+          <div
+            className={`capture-banner ${
+              captureBanner.outOfCredits ||
               captureBanner.extractionStatus === "WAITING_FOR_CREDITS"
-                ? "Out of Credits"
-                : captureBanner.extractionStatus}
-            </strong>
-            <span>
-              {captureBanner.message
-                ? sanitizeUserError(
-                    captureBanner.message,
-                    "Unable to save this job. Please try again.",
-                    "job"
-                  )
-                : captureBanner.pageTitle
-                ? `Saving "${captureBanner.pageTitle}"`
-                : "Processing job capture..."}
-            </span>
-          </div>
-          <button
-            type="button"
-            className="capture-banner-close"
-            onClick={dismissBanner}
-            aria-label="Dismiss status notice"
+                ? "capture-banner--warning"
+                : captureBanner.extractionStatus === "FAILED"
+                ? "capture-banner--error"
+                : captureBanner.extractionStatus === "COMPLETED"
+                ? "capture-banner--success"
+                : "capture-banner--info"
+            }`}
+            role="status"
           >
-            ×
-          </button>
-        </div>
-      )}
+            <div className="capture-banner-text capture-banner-text--full">
+              {isBannerProcessing ? (
+                <div className="processing-strip-wrap">
+                  <div className="processing-strip-label">
+                    {captureBanner.pageTitle
+                      ? `Saving "${captureBanner.pageTitle}"...`
+                      : "Saving job..."}
+                  </div>
+                  <div
+                    className="af-color-strip-loader"
+                    aria-label="Processing job"
+                  />
+                </div>
+              ) : (
+                <>
+                  <strong>
+                    {captureBanner.outOfCredits ||
+                    captureBanner.extractionStatus === "WAITING_FOR_CREDITS"
+                      ? "Out of Credits"
+                      : captureBanner.extractionStatus}
+                  </strong>
+                  <span>
+                    {captureBanner.message
+                      ? sanitizeUserError(
+                          captureBanner.message,
+                          "Unable to save this job. Please try again.",
+                          "job"
+                        )
+                      : captureBanner.pageTitle
+                      ? `Saving "${captureBanner.pageTitle}"`
+                      : "Processing job capture..."}
+                  </span>
+                </>
+              )}
+            </div>
+            <button
+              type="button"
+              className="capture-banner-close"
+              onClick={dismissBanner}
+              aria-label="Dismiss status notice"
+            >
+              ×
+            </button>
+          </div>
+        );
+      })()}
 
       <div className="jobs-filter-bar">
         <select
@@ -254,6 +293,10 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
             const empType = formatEnum(job.employmentType);
             const isOutOfCredits =
               job.extractionStatus === "WAITING_FOR_CREDITS";
+            const isJobProcessing =
+              job.extractionStatus === "PROCESSING" ||
+              job.extractionStatus === "PENDING" ||
+              job.extractionStatus === "RECEIVED";
 
             return (
               <article key={job.id} className="job-card">
@@ -287,11 +330,19 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
                     {workMode && <span className="job-meta-tag">{workMode}</span>}
                     {empType && <span className="job-meta-tag">{empType}</span>}
                     {salary && <span className="job-meta-tag">{salary}</span>}
-                    {!isOutOfCredits && job.extractionStatus && (
-                      <span className="job-meta-status">
-                        {job.extractionStatus}
-                      </span>
+                    {!isOutOfCredits && isJobProcessing && (
+                      <div
+                        className="af-color-strip-loader af-color-strip-loader--card"
+                        aria-label="Processing job"
+                      />
                     )}
+                    {!isOutOfCredits &&
+                      !isJobProcessing &&
+                      job.extractionStatus && (
+                        <span className="job-meta-status">
+                          {job.extractionStatus}
+                        </span>
+                      )}
                   </div>
                 </div>
 
@@ -299,6 +350,12 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
                   <button
                     type="button"
                     className="btn-view-details"
+                    disabled={job.extractionStatus !== "COMPLETED"}
+                    title={
+                      job.extractionStatus !== "COMPLETED"
+                        ? "Available once job processing completes"
+                        : "View job details"
+                    }
                     onClick={() => onViewDetails(job)}
                   >
                     View Details

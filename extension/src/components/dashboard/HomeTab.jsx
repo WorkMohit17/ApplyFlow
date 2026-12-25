@@ -1,5 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { API_ENDPOINTS, apiFetch } from "../../config/api.js";
+import { sanitizeUserError } from "../../utils/errorMessages.js";
+
+const CAPTURE_STATUS_KEY = "applyflow_capture_status";
 
 function formatRelativeTime(dateStr) {
   if (!dateStr) return "";
@@ -42,6 +45,7 @@ export default function HomeTab({
   const [showAllActivities, setShowAllActivities] = useState(false);
   const [allActivities, setAllActivities] = useState([]);
   const [isLoadingActivities, setIsLoadingActivities] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   useEffect(() => {
     if (sharedWalletBalance) {
@@ -49,47 +53,105 @@ export default function HomeTab({
     }
   }, [sharedWalletBalance]);
 
-  useEffect(() => {
-    if (!userId) return undefined;
+  const loadDashboardData = useCallback(
+    async ({ silent = false } = {}) => {
+      if (!userId) return;
+      if (!silent) {
+        setIsLoading(true);
+      } else {
+        setIsRefreshing(true);
+      }
+      setErrorMsg("");
 
-    let cancelled = false;
-    setIsLoading(true);
-    setErrorMsg("");
-
-    Promise.all([
-      apiFetch(API_ENDPOINTS.ANALYTICS.DASHBOARD(userId), { method: "GET" }),
-      apiFetch(API_ENDPOINTS.BILLING.BALANCE, { method: "GET" }),
-    ])
-      .then(async ([dashRes, walletRes]) => {
+      try {
+        const [dashRes, walletRes, summaryRes] = await Promise.all([
+          apiFetch(API_ENDPOINTS.ANALYTICS.DASHBOARD(userId), { method: "GET" }),
+          apiFetch(API_ENDPOINTS.BILLING.BALANCE, { method: "GET" }),
+          apiFetch(API_ENDPOINTS.ANALYTICS.SUMMARY(userId), {
+            method: "GET",
+          }).catch(() => null),
+        ]);
         const dashBody = await dashRes.json().catch(() => null);
         const walletBody = await walletRes.json().catch(() => null);
-        if (cancelled) return;
+        const summaryBody = summaryRes
+          ? await summaryRes.json().catch(() => null)
+          : null;
 
         if (!dashRes.ok) {
           setErrorMsg(
-            dashBody?.error?.message || "Unable to load analytics dashboard."
+            sanitizeUserError(
+              dashBody?.error?.message,
+              "Unable to load analytics dashboard."
+            )
           );
           return;
         }
-        setDashboard(dashBody?.data || null);
+
+        const dashData = dashBody?.data || {};
+        const mergedSummary =
+          summaryRes?.ok && summaryBody?.data
+            ? { ...(dashData.summary || {}), ...summaryBody.data }
+            : dashData.summary || {};
+
+        setDashboard({ ...dashData, summary: mergedSummary });
+        setAllActivities([]);
+
         if (walletRes.ok && walletBody?.data) {
           setWalletBalance(walletBody.data);
           onWalletBalanceChange?.(walletBody.data);
         }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setErrorMsg("Could not connect to the server to load dashboard.");
+      } catch {
+        setErrorMsg("Unable to connect right now. Please try again.");
+      } finally {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
+    },
+    [userId, onWalletBalanceChange]
+  );
+
+  useEffect(() => {
+    loadDashboardData();
+  }, [loadDashboardData]);
+
+  useEffect(() => {
+    const handleAnalyticsUpdated = () => {
+      loadDashboardData({ silent: true });
+    };
+    const handleFocusOrVisible = () => {
+      if (document.visibilityState === "hidden") return;
+      loadDashboardData({ silent: true });
+    };
+
+    window.addEventListener("applyflow:analytics-updated", handleAnalyticsUpdated);
+    window.addEventListener("focus", handleFocusOrVisible);
+    document.addEventListener("visibilitychange", handleFocusOrVisible);
+
+    let storageListener = null;
+    if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+      storageListener = (changes, area) => {
+        if (area === "local" && changes[CAPTURE_STATUS_KEY]) {
+          const next = changes[CAPTURE_STATUS_KEY].newValue;
+          if (next?.extractionStatus === "COMPLETED") {
+            loadDashboardData({ silent: true });
+          }
         }
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoading(false);
-      });
+      };
+      chrome.storage.onChanged.addListener(storageListener);
+    }
 
     return () => {
-      cancelled = true;
+      window.removeEventListener(
+        "applyflow:analytics-updated",
+        handleAnalyticsUpdated
+      );
+      window.removeEventListener("focus", handleFocusOrVisible);
+      document.removeEventListener("visibilitychange", handleFocusOrVisible);
+      if (storageListener && chrome.storage?.onChanged) {
+        chrome.storage.onChanged.removeListener(storageListener);
+      }
     };
-  }, [userId]);
+  }, [loadDashboardData]);
 
   useEffect(() => {
     const trimmed = companyQuery.trim();
@@ -221,37 +283,48 @@ export default function HomeTab({
           </p>
         </div>
 
-        <button
-          type="button"
-          className="wallet-pill"
-          onClick={onOpenBuyCredits}
-          title="View wallet & buy credits"
-        >
-          <span className="wallet-pill-icon" aria-hidden="true">
-            <svg viewBox="0 0 20 20" fill="none">
-              <rect
-                x="2.5"
-                y="4.5"
-                width="15"
-                height="11"
-                rx="2.5"
-                stroke="currentColor"
-                strokeWidth="1.6"
-              />
-              <path
-                d="M13 10H17.5"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-              />
-              <circle cx="14" cy="10" r="1" fill="currentColor" />
-            </svg>
-          </span>
-          <span className="wallet-pill-label">Wallet</span>
-          <span className="wallet-pill-amount">
-            {walletBalance?.totalAvailableCredits ?? 0}
-          </span>
-        </button>
+        <div className="home-head-actions">
+          <button
+            type="button"
+            className="btn-view-resume"
+            onClick={() => loadDashboardData({ silent: true })}
+            disabled={isRefreshing}
+          >
+            {isRefreshing ? "Refreshing..." : "Refresh"}
+          </button>
+
+          <button
+            type="button"
+            className="wallet-pill"
+            onClick={onOpenBuyCredits}
+            title="View wallet & buy credits"
+          >
+            <span className="wallet-pill-icon" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none">
+                <rect
+                  x="2.5"
+                  y="4.5"
+                  width="15"
+                  height="11"
+                  rx="2.5"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                />
+                <path
+                  d="M13 10H17.5"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                />
+                <circle cx="14" cy="10" r="1" fill="currentColor" />
+              </svg>
+            </span>
+            <span className="wallet-pill-label">Wallet</span>
+            <span className="wallet-pill-amount">
+              {walletBalance?.totalAvailableCredits ?? 0}
+            </span>
+          </button>
+        </div>
       </div>
 
       <div className="kpi-grid">
@@ -264,12 +337,17 @@ export default function HomeTab({
           <span className="kpi-label">Saved Jobs</span>
         </div>
         <div className="kpi-card kpi-card--amber">
-          <span className="kpi-value">{summary.totalJobComparisons ?? 0}</span>
+          <span className="kpi-value">
+            {summary.totalJobComparisons ?? summary.totalComparisons ?? 0}
+          </span>
           <span className="kpi-label">Comparisons</span>
         </div>
         <div className="kpi-card kpi-card--slate">
           <span className="kpi-value">
-            {summary.totalApplicationSubmitted ?? 0}
+            {summary.totalApplicationSubmitted ??
+              summary.totalApplicationsSubmitted ??
+              summary.totalApplications ??
+              0}
           </span>
           <span className="kpi-label">Submitted</span>
         </div>

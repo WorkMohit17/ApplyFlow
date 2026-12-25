@@ -13,8 +13,9 @@ export function isOrderPendingStatus(status) {
 }
 
 /**
- * Build the hosted Razorpay checkout URL using ONLY public backend-provided fields
- * and open it in a new browser tab (never loading checkout.js inside MV3 extension).
+ * Open the hosted Razorpay checkout page with a clean URL (no sensitive details in query params).
+ * Delivers order details securely via MV3 background script injection into sessionStorage
+ * (or postMessage in fallback non-extension mode).
  * @param {object} params
  * @param {import("../types/billing.d.ts").CreatePaymentOrderResponse} params.order
  * @param {{ fullName?: string, email?: string } | null} [params.userProfile]
@@ -30,26 +31,47 @@ export function openHostedRazorpayCheckout({
 }) {
   const cleanApiBase = String(apiBaseUrl || "").replace(/\/+$/, "");
   const cleanWebBase = String(webAppBaseUrl || "").replace(/\/+$/, "");
+  const checkoutUrl = `${cleanWebBase}/billing/checkout.html`;
 
-  const params = new URLSearchParams({
-    orderId: String(order.orderId),
-    razorpayOrderId: String(order.razorpayOrderId),
-    amountInSubunits: String(order.amountInSubunits),
-    currency: String(order.currency),
-    keyId: String(order.keyId),
-    packageName: String(order.packageName),
-    creditsToGrant: String(order.creditsToGrant),
+  const payload = {
+    orderId: order.orderId,
+    razorpayOrderId: order.razorpayOrderId,
+    amountInSubunits: order.amountInSubunits,
+    currency: order.currency,
+    keyId: order.keyId,
+    packageName: order.packageName,
+    creditsToGrant: order.creditsToGrant,
     apiBase: cleanApiBase,
     ...(userProfile?.fullName ? { name: userProfile.fullName } : {}),
     ...(userProfile?.email ? { email: userProfile.email } : {}),
-  });
+  };
 
-  const checkoutUrl = `${cleanWebBase}/billing/checkout.html?${params.toString()}`;
-
-  if (typeof chrome !== "undefined" && chrome.tabs?.create) {
-    chrome.tabs.create({ url: checkoutUrl });
+  if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+    chrome.runtime.sendMessage({
+      type: "OPEN_HOSTED_CHECKOUT",
+      url: checkoutUrl,
+      payload,
+    });
   } else {
-    window.open(checkoutUrl, "_blank", "noopener,noreferrer");
+    const popupWin = window.open(checkoutUrl, "_blank");
+    if (popupWin) {
+      const targetOrigin = new URL(checkoutUrl).origin;
+      const sendTimer = window.setInterval(() => {
+        try {
+          if (popupWin.closed) {
+            window.clearInterval(sendTimer);
+            return;
+          }
+          popupWin.postMessage(
+            { type: "APPLYFLOW_CHECKOUT_PAYLOAD", payload },
+            targetOrigin
+          );
+        } catch {
+          // Ignore transient cross-origin readiness checks.
+        }
+      }, 250);
+      window.setTimeout(() => window.clearInterval(sendTimer), 5000);
+    }
   }
 
   return checkoutUrl;

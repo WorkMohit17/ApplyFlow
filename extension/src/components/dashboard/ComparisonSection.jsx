@@ -167,6 +167,9 @@ export default function ComparisonSection({
 
         if (nextData.status === "COMPLETED" || nextData.status === "FAILED") {
           emitWalletUpdated();
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("applyflow:analytics-updated"));
+          }
         }
       } catch {
         if (!cancelled) {
@@ -256,22 +259,20 @@ export default function ComparisonSection({
           </p>
         </div>
 
-        <button
-          type="button"
-          className={`btn-signup-gradient btn-compare-inline ${
-            isShaking ? "btn-shake" : ""
-          }`}
-          onClick={handleCompare}
-          disabled={isStarting || isPolling}
-        >
-          {isStarting
-            ? "Starting..."
-            : isPolling
-            ? `${status}...`
-            : isCompleted
-            ? "Re-compare"
-            : "Compare with Resume"}
-        </button>
+        {!isCompleted && (
+          <button
+            type="button"
+            className={`btn-signup-gradient btn-compare-inline ${
+              isShaking ? "btn-shake" : ""
+            }`}
+            onClick={handleCompare}
+            disabled={isStarting || isPolling}
+          >
+            {isStarting || isPolling
+              ? "Comparing..."
+              : "Compare with Resume"}
+          </button>
+        )}
       </div>
 
       {creditToast && (
@@ -286,18 +287,18 @@ export default function ComparisonSection({
         </div>
       )}
 
-      {isPolling && (
-        <div className="comparison-polling-box" role="status">
+      {(isStarting || isPolling) && (
+        <div
+          className="comparison-polling-box comparison-polling-box--strip"
+          role="status"
+        >
           <div
-            className="status-spinner status-spinner--sm"
-            aria-hidden="true"
+            className="af-color-strip-loader"
+            aria-label="Processing comparison"
           />
-          <div>
-            <strong>Status: {status}</strong>
-            <p className="dash-empty-sub">
-              Analyzing your resume against job requirements...
-            </p>
-          </div>
+          <p className="dash-empty-sub">
+            Analyzing your resume against job requirements...
+          </p>
         </div>
       )}
 
