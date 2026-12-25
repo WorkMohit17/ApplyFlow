@@ -1,7 +1,19 @@
-from typing import Literal, TypedDict
+from typing import TypedDict
 
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
+
 from schemas import ExtractedProfileDTO
+
+
+class ResumeRelevanceCheck(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    is_resume: bool
+    confidence: float = Field(ge=0.0, le=1.0)
+    document_type: str = Field(
+        description="Short label, e.g. resume, job_description, certificate, invoice, academic_paper, notes, contract, spam, other"
+    )
+    reason: str = Field(description="One concise sentence explaining the classification.")
 
 
 class ProfileExtractionState(TypedDict, total=False):
@@ -9,7 +21,7 @@ class ProfileExtractionState(TypedDict, total=False):
     user_id: int
     resume_id: int
     storage_key: str
-    file_type: Literal["PDF", "DOCX"] = Field(description="file type either pdf or docx") # "PDF" | "DOCX"
+    file_type: str  # "PDF" | "DOCX"
     file_sha256: str | None
     quota_reservation_key: str | None
     attempt_number: int
@@ -20,6 +32,12 @@ class ProfileExtractionState(TypedDict, total=False):
     extracted_text: str
     extracted_links: list[str]
     content_hash: str | None
+
+    # Relevance gate outputs
+    is_valid_resume: bool | None
+    classification_confidence: float
+    detected_document_type: str | None
+    classification_reason: str | None
 
     # LLM extraction & retry tracking
     model_name: str
@@ -33,7 +51,7 @@ class ProfileExtractionState(TypedDict, total=False):
     extracted_profile: ExtractedProfileDTO | None
     confidence_score: float
 
-    # Usage telemetry (accumulated across LLM retry attempts)
+    # Usage telemetry (accumulated across classifier + extraction calls)
     started_monotonic: float
     prompt_tokens: int
     completion_tokens: int

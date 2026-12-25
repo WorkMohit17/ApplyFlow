@@ -73,10 +73,18 @@ class Settings(BaseSettings):
         ENV_VARS.get("JOB_COMPARISON_MAX_PROFILE_CHARS", "24000")
     )
 
+    JOB_CLASSIFICATION_ENABLED: bool = True
+    JOB_CLASSIFICATION_MAX_CHARS: int = 4_000
+    JOB_CLASSIFICATION_MIN_CONFIDENCE: float = 0.6
+
+    RESUME_CLASSIFICATION_ENABLED: bool = True
+    RESUME_CLASSIFICATION_MAX_CHARS: int = 4_000
+    RESUME_CLASSIFICATION_MIN_CONFIDENCE: float = 0.6
+
 
     # Kafka connection
     KAFKA_BOOTSTRAP_SERVERS: str = ENV_VARS.get(
-        "KAFKA_BOOTSTRAP_SERVERS", "localhost:9092"
+        "KAFKA_BOOTSTRAP_SERVERS", "65.2.70.207:9092"
     )
     KAFKA_CONSUMER_GROUP_ID: str = ENV_VARS.get(
         "KAFKA_CONSUMER_GROUP_ID", "ai-service-group"
@@ -125,20 +133,22 @@ class Settings(BaseSettings):
         "KAFKA_TOPIC_JOB_COMPARISON_FAILED", "job.comparison.failed"
     )
 
-    # MinIO
-    MINIO_HOST_ADDRESS: str = ENV_VARS.get("MINIO_HOST_ADDRESS", "localhost")
-    MINIO_HOST_PORT: int = int(ENV_VARS.get("MINIO_HOST_PORT", "9000"))
-    MINIO_ACCESS_KEY: str = ENV_VARS.get("MINIO_ACCESS_KEY", "minioadmin")
-    MINIO_SECRET_KEY: str = ENV_VARS.get("MINIO_SECRET_KEY", "minioadmin")
-    MINIO_BUCKET_NAME: str = ENV_VARS.get("MINIO_BUCKET_NAME", "resume-bucket")
-    MINIO_SECURE: bool = ENV_VARS.get("MINIO_SECURE", "false").lower() in {
-        "1",
-        "true",
-        "yes",
-    }
+    # MinIO / S3-compatible storage
+    MINIO_HOST_ADDRESS: str = "s3.us-east-005.backblazeb2.com"
+    MINIO_HOST_PORT: int = 443
+    MINIO_ACCESS_KEY: str = ""
+    MINIO_SECRET_KEY: str = ""
+    MINIO_BUCKET_NAME: str = "resume-bucket"
+    MINIO_SECURE: bool = True
+    MINIO_REGION: str | None = "us-east-005"
+    MINIO_AUTO_CREATE_BUCKET: bool = False
 
     @property
     def minio_endpoint(self) -> str:
+        if (self.MINIO_SECURE and self.MINIO_HOST_PORT == 443) or (
+            not self.MINIO_SECURE and self.MINIO_HOST_PORT == 80
+        ):
+            return self.MINIO_HOST_ADDRESS
         return f"{self.MINIO_HOST_ADDRESS}:{self.MINIO_HOST_PORT}"
 
     @property

@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ApplyFlow — Complete Credit Purchase</title>
+    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+    <style>
+      :root {
+        --bg: #f8fafc;
+        --surface: #ffffff;
+        --border: #e2e8f0;
+        --text: #0f172a;
+        --muted: #64748b;
+        --primary: #2563eb;
+        --primary-dark: #1d4ed8;
+        --success-bg: #ecfdf5;
+        --success-border: #a7f3d0;
+        --success-text: #065f46;
+        --info-bg: #eff6ff;
+        --info-border: #bfdbfe;
+        --info-text: #1e40af;
+        --warn-bg: #fffbeb;
+        --warn-border: #fde68a;
+        --warn-text: #92400e;
+        --error-bg: #fef2f2;
+        --error-border: #fecaca;
+        --error-text: #991b1b;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px 16px;
+        background: radial-gradient(
+            circle at top left,
+            rgba(37, 99, 235, 0.08),
+            transparent 45%
+          ),
+          radial-gradient(
+            circle at bottom right,
+            rgba(249, 150, 29, 0.08),
+            transparent 45%
+          ),
+          var(--bg);
+        color: var(--text);
+        font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI",
+          Roboto, sans-serif;
+      }
+
+      .checkout-card {
+        width: 100%;
+        max-width: 460px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        padding: 28px;
+        box-shadow: 0 20px 45px -20px rgba(15, 23, 42, 0.18);
+      }
+
+      .brand-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 20px;
+      }
+
+      .brand-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-weight: 800;
+        font-size: 1.05rem;
+        letter-spacing: -0.02em;
+      }
+
+      .brand-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 9999px;
+        background: linear-gradient(135deg, #1668ff 0%, #f9961d 100%);
+      }
+
+      .secure-pill {
+        font-size: 0.72rem;
+        font-weight: 700;
+        color: var(--muted);
+        background: #f1f5f9;
+        padding: 4px 10px;
+        border-radius: 9999px;
+      }
+
+      h1 {
+        margin: 0 0 6px;
+        font-size: 1.25rem;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+      }
+
+      .subtitle {
+        margin: 0 0 20px;
+        font-size: 0.875rem;
+        color: var(--muted);
+      }
+
+      .summary-box {
+        background: #f8fafc;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 16px;
+        margin-bottom: 18px;
+      }
+
+      .summary-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 0.875rem;
+        padding: 5px 0;
+      }
+
+      .summary-row + .summary-row {
+        border-top: 1px solid #eef2f7;
+        margin-top: 4px;
+        padding-top: 9px;
+      }
+
+      .summary-label {
+        color: var(--muted);
+      }
+
+      .summary-val {
+        font-weight: 700;
+        color: var(--text);
+        text-align: right;
+      }
+
+      .summary-val--amount {
+        font-size: 1.05rem;
+        color: var(--primary);
+      }
+
+      .status-banner {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 13px 14px;
+        border-radius: 12px;
+        border: 1px solid transparent;
+        font-size: 0.85rem;
+        line-height: 1.45;
+        margin-bottom: 18px;
+      }
+
+      .status-banner--info {
+        background: var(--info-bg);
+        border-color: var(--info-border);
+        color: var(--info-text);
+      }
+
+      .status-banner--success {
+        background: var(--success-bg);
+        border-color: var(--success-border);
+        color: var(--success-text);
+      }
+
+      .status-banner--warn {
+        background: var(--warn-bg);
+        border-color: var(--warn-border);
+        color: var(--warn-text);
+      }
+
+      .status-banner--error {
+        background: var(--error-bg);
+        border-color: var(--error-border);
+        color: var(--error-text);
+      }
+
+      .spinner {
+        width: 16px;
+        height: 16px;
+        flex-shrink: 0;
+        margin-top: 2px;
+        border: 2px solid rgba(30, 64, 175, 0.25);
+        border-top-color: currentColor;
+        border-radius: 9999px;
+        animation: spin 0.75s linear infinite;
+      }
+
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
+      .btn {
+        flex: 1 1 160px;
+        height: 42px;
+        padding: 0 16px;
+        border-radius: 10px;
+        font-family: inherit;
+        font-size: 0.875rem;
+        font-weight: 700;
+        cursor: pointer;
+        border: 1px solid transparent;
+        transition: opacity 140ms ease, background-color 140ms ease,
+          border-color 140ms ease;
+      }
+
+      .btn:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+
+      .btn-primary {
+        background: linear-gradient(90deg, #1668ff 0%, #f9961d 100%);
+        color: #ffffff;
+      }
+
+      .btn-secondary {
+        background: #ffffff;
+        border-color: var(--border);
+        color: var(--text);
+      }
+
+      .btn-secondary:hover:not(:disabled) {
+        background: #f8fafc;
+      }
+
+      .hidden {
+        display: none !important;
+      }
+
+      .footer-note {
+        margin: 16px 0 0;
+        font-size: 0.75rem;
+        color: var(--muted);
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="checkout-card">
+      <div class="brand-row">
+        <div class="brand-badge">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <span>ApplyFlow</span>
+        </div>
+        <span class="secure-pill">Razorpay Checkout</span>
+      </div>
+
+      <h1 id="page-title">Complete Your Purchase</h1>
+      <p class="subtitle" id="page-subtitle">
+        Confirm your order details and complete payment securely.
+      </p>
+
+      <section class="summary-box" id="summary-box" aria-label="Order summary">
+        <div class="summary-row">
+          <span class="summary-label">Plan</span>
+          <span class="summary-val" id="summary-package">—</span>
+        </div>
+        <div class="summary-row">
+          <span class="summary-label">Credits</span>
+          <span class="summary-val" id="summary-credits">—</span>
+        </div>
+        <div class="summary-row">
+          <span class="summary-label">Order Reference</span>
+          <span class="summary-val" id="summary-order">—</span>
+        </div>
+        <div class="summary-row">
+          <span class="summary-label">Amount</span>
+          <span class="summary-val summary-val--amount" id="summary-amount"
+            >—</span
+          >
+        </div>
+      </section>
+
+      <div
+        id="status-banner"
+        class="status-banner status-banner--info"
+        role="status"
+        aria-live="polite"
+      >
+        <span id="status-spinner" class="spinner" aria-hidden="true"></span>
+        <span id="status-text">Initializing Razorpay checkout...</span>
+      </div>
+
+      <div class="actions">
+        <button id="btn-open" type="button" class="btn btn-primary hidden">
+          Open Checkout
+        </button>
+        <button id="btn-sync" type="button" class="btn btn-secondary hidden">
+          Check Payment Status
+        </button>
+        <button id="btn-close" type="button" class="btn btn-primary hidden">
+          Close Tab
+        </button>
+      </div>
+
+      <p class="footer-note">
+        Credits are added directly to your ApplyFlow wallet upon confirmation.
+      </p>
+    </main>
+
+    <script>
+      (function () {
+        const ALLOWED_API_ORIGINS = new Set([
+          "http://localhost:8080",
+          "http://127.0.0.1:8080",
+          "https://caddy-recollect-closure.ngrok-free.dev",
+          window.location.origin,
+        ]);
+
+        const elPackage = document.getElementById("summary-package");
+        const elCredits = document.getElementById("summary-credits");
+        const elOrder = document.getElementById("summary-order");
+        const elAmount = document.getElementById("summary-amount");
+        const elSummaryBox = document.getElementById("summary-box");
+        const elBanner = document.getElementById("status-banner");
+        const elSpinner = document.getElementById("status-spinner");
+        const elStatusText = document.getElementById("status-text");
+        const btnOpen = document.getElementById("btn-open");
+        const btnSync = document.getElementById("btn-sync");
+        const btnClose = document.getElementById("btn-close");
+
+        function setStatus(variant, message, showSpinner = false) {
+          elBanner.className = "status-banner status-banner--" + variant;
+          elStatusText.textContent = message;
+          elSpinner.classList.toggle("hidden", !showSpinner);
+        }
+
+        function showButtons({ open = false, sync = false, close = false }) {
+          btnOpen.classList.toggle("hidden", !open);
+          btnSync.classList.toggle("hidden", !sync);
+          btnClose.classList.toggle("hidden", !close);
+        }
+
+        function formatSubunits(amountInSubunits, currency) {
+          const major = Number(amountInSubunits) / 100;
+          if (currency === "INR") {
+            return "₹" + major.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          }
+          return major.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " " + currency;
+        }
+
+        function validateApiBase(rawApiBase) {
+          if (!rawApiBase) return null;
+          try {
+            const parsed = new URL(rawApiBase);
+            if (!ALLOWED_API_ORIGINS.has(parsed.origin)) {
+              return null;
+            }
+            const cleanPath = parsed.pathname.replace(/\/+$/, "");
+            if (cleanPath !== "/api/v1") {
+              return null;
+            }
+            return parsed.origin + cleanPath;
+          } catch {
+            return null;
+          }
+        }
+
+        function extractApiError(body, fallback) {
+          const base = body?.error?.message || fallback;
+          const subErrors = Array.isArray(body?.error?.subErrors)
+            ? body.error.subErrors.filter(Boolean)
+            : [];
+          return subErrors.length > 0
+            ? base + " (" + subErrors.join(", ") + ")"
+            : base;
+        }
+
+        function closeCheckoutTab() {
+          try {
+            window.postMessage(
+              { type: "APPLYFLOW_CLOSE_TAB" },
+              window.location.origin
+            );
+          } catch {
+            // Ignore postMessage errors.
+          }
+          window.close();
+        }
+
+        const STORAGE_KEY = "applyflow_checkout_payload";
+        let initialized = false;
+        let waitTimeoutId = null;
+
+        function readPayloadFromStorage() {
+          try {
+            const raw = window.sessionStorage.getItem(STORAGE_KEY);
+            return raw ? JSON.parse(raw) : null;
+          } catch {
+            return null;
+          }
+        }
+
+        function clearCheckoutStorage() {
+          try {
+            window.sessionStorage.removeItem(STORAGE_KEY);
+          } catch {
+            // Ignore storage errors.
+          }
+        }
+
+        function startCheckoutWithPayload(rawPayload) {
+          if (initialized || !rawPayload) return false;
+
+          const orderId = Number(rawPayload.orderId);
+          const razorpayOrderId = String(rawPayload.razorpayOrderId || "").trim();
+          const amountInSubunits = Number(rawPayload.amountInSubunits);
+          const currency = String(rawPayload.currency || "INR")
+            .trim()
+            .toUpperCase();
+          const keyId = String(rawPayload.keyId || "").trim();
+          const packageName = String(
+            rawPayload.packageName || "ApplyFlow Credits"
+          ).trim();
+          const creditsToGrant = Number(rawPayload.creditsToGrant || 0);
+          const apiBase = validateApiBase(
+            String(rawPayload.apiBase || "").trim()
+          );
+          const prefillName = String(rawPayload.name || "").trim();
+          const prefillEmail = String(rawPayload.email || "").trim();
+
+          const isValid =
+            Number.isInteger(orderId) &&
+            orderId > 0 &&
+            Boolean(razorpayOrderId) &&
+            Boolean(keyId) &&
+            Number.isFinite(amountInSubunits) &&
+            amountInSubunits >= 100 &&
+            Boolean(apiBase);
+
+          if (!isValid) {
+            return false;
+          }
+
+          initialized = true;
+          if (waitTimeoutId !== null) {
+            window.clearTimeout(waitTimeoutId);
+            waitTimeoutId = null;
+          }
+          if (window.location.search) {
+            window.history.replaceState(null, "", window.location.pathname);
+          }
+
+          elSummaryBox.classList.remove("hidden");
+          elPackage.textContent = packageName;
+          elCredits.textContent =
+            "+" + creditsToGrant.toLocaleString() + " credits";
+          elOrder.textContent = "#" + orderId;
+          elAmount.textContent = formatSubunits(amountInSubunits, currency);
+
+          let isVerifying = false;
+          let isSettled = false;
+          let paymentFailedHandled = false;
+          let autoSyncTimer = null;
+
+          async function apiRequestWithRefresh(url, init = {}) {
+            const response = await fetch(url, {
+              ...init,
+              credentials: "include",
+              headers: {
+                "Content-Type": "application/json",
+                ...(init.headers || {}),
+              },
+            });
+
+            if (response.status === 401) {
+              const refreshRes = await fetch(apiBase + "/auth/refresh", {
+                method: "POST",
+                credentials: "include",
+              }).catch(() => null);
+
+              if (refreshRes && (refreshRes.status === 204 || refreshRes.ok)) {
+                return fetch(url, {
+                  ...init,
+                  credentials: "include",
+                  headers: {
+                    "Content-Type": "application/json",
+                    ...(init.headers || {}),
+                  },
+                });
+              }
+            }
+
+          return response;
+        }
+
+          function handleSettledOrder(order) {
+            if (order?.status === "SUCCESS") {
+              isSettled = true;
+              clearCheckoutStorage();
+              if (autoSyncTimer !== null) {
+                window.clearTimeout(autoSyncTimer);
+                autoSyncTimer = null;
+              }
+              const granted = order.creditsToGrant ?? creditsToGrant;
+              setStatus(
+                "success",
+                "Payment successful! +" +
+                  granted +
+                  " credits added. You can close this tab and return to ApplyFlow.",
+                false
+              );
+              showButtons({ close: true });
+              return true;
+            }
+
+            if (order?.status === "FAILED" || order?.status === "CANCELED") {
+              clearCheckoutStorage();
+              setStatus(
+                "error",
+                order.failureReason ||
+                  "Payment was not completed (" +
+                    order.status +
+                    "). You can retry checkout.",
+                false
+              );
+              showButtons({ open: true, sync: true });
+              return true;
+            }
+
+            return false;
+          }
+
+        async function runSyncOrder(isAuto = false) {
+          if (isSettled) return;
+          btnSync.disabled = true;
+          setStatus(
+            "info",
+            isAuto
+              ? "Payment received—confirming your credits automatically..."
+              : "Checking payment status with Razorpay...",
+            true
+          );
+
+          try {
+            const res = await apiRequestWithRefresh(
+              apiBase + "/billing/payments/orders/" + encodeURIComponent(orderId) + "/sync",
+              { method: "POST" }
+            );
+            const body = await res.json().catch(() => null);
+
+            if (!res.ok) {
+              if (res.status === 401) {
+                setStatus(
+                  "warn",
+                  "Payment status could not be checked from this tab because your session cookie is only active in the ApplyFlow extension. Return to ApplyFlow to confirm your credits.",
+                  false
+                );
+                showButtons({ close: true, sync: true });
+                return;
+              }
+              setStatus(
+                "warn",
+                extractApiError(
+                  body,
+                  "Unable to confirm status yet. Please check payment status again in a moment."
+                ),
+                false
+              );
+              showButtons({ sync: true, open: true });
+              return;
+            }
+
+            const settled = handleSettledOrder(body?.data);
+            if (!settled) {
+              setStatus(
+                "warn",
+                "Payment is still pending confirmation. Click Check Payment Status in a few seconds.",
+                false
+              );
+              showButtons({ sync: true, open: true });
+            }
+          } catch {
+            setStatus(
+              "warn",
+              "Could not reach the server to confirm payment status. Please try Check Payment Status again.",
+              false
+            );
+            showButtons({ sync: true, open: true });
+          } finally {
+            btnSync.disabled = false;
+          }
+        }
+
+        async function verifyPayment(resp) {
+          isVerifying = true;
+          setStatus("info", "Verifying payment and adding credits...", true);
+          showButtons({});
+
+          try {
+            const res = await apiRequestWithRefresh(
+              apiBase + "/billing/payments/verify",
+              {
+                method: "POST",
+                body: JSON.stringify({
+                  razorpayOrderId: resp.razorpay_order_id,
+                  razorpayPaymentId: resp.razorpay_payment_id,
+                  razorpaySignature: resp.razorpay_signature,
+                }),
+              }
+            );
+
+            const body = await res.json().catch(() => null);
+
+            if (res.ok && body?.data) {
+              const settled = handleSettledOrder(body.data);
+              if (!settled) {
+                setStatus(
+                  "info",
+                  "Payment received—confirming your credits automatically...",
+                  true
+                );
+                showButtons({ sync: true });
+                autoSyncTimer = window.setTimeout(() => runSyncOrder(true), 2500);
+              }
+              return;
+            }
+
+            if (res.status === 401) {
+              setStatus(
+                "warn",
+                "Payment received by Razorpay! Session cookies are not available on this tab—please return to the ApplyFlow extension to confirm your +" +
+                  creditsToGrant +
+                  " credits.",
+                false
+              );
+              showButtons({ close: true, sync: true });
+              return;
+            }
+
+            if (res.status >= 500) {
+              setStatus(
+                "info",
+                "Payment received—confirming your credits automatically...",
+                true
+              );
+              showButtons({ sync: true });
+              autoSyncTimer = window.setTimeout(() => runSyncOrder(true), 2500);
+              return;
+            }
+
+            setStatus(
+              "error",
+              extractApiError(
+                body,
+                "Payment verification failed. Please check payment status or contact support."
+              ),
+              false
+            );
+            showButtons({ sync: true });
+          } catch {
+            setStatus(
+              "info",
+              "Payment received—confirming your credits automatically...",
+              true
+            );
+            showButtons({ sync: true });
+            autoSyncTimer = window.setTimeout(() => runSyncOrder(true), 2500);
+          } finally {
+            isVerifying = false;
+          }
+        }
+
+        function openRazorpayCheckout() {
+          if (isSettled || isVerifying) return;
+          if (typeof window.Razorpay !== "function") {
+            setStatus(
+              "error",
+              "Razorpay Checkout failed to load. Please check your internet connection and click Open Checkout.",
+              false
+            );
+            showButtons({ open: true, sync: true });
+            return;
+          }
+
+          paymentFailedHandled = false;
+          setStatus("info", "Opening Razorpay checkout...", true);
+          showButtons({ open: true, sync: true });
+
+          const options = {
+            key: keyId,
+            amount: amountInSubunits,
+            currency: currency,
+            name: "ApplyFlow",
+            description: packageName + " (" + creditsToGrant + " credits)",
+            order_id: razorpayOrderId,
+            prefill: {
+              ...(prefillName ? { name: prefillName } : {}),
+              ...(prefillEmail ? { email: prefillEmail } : {}),
+            },
+            notes: {
+              internalOrderId: String(orderId),
+            },
+            theme: {
+              color: "#2563eb",
+            },
+            handler: function (resp) {
+              verifyPayment(resp);
+            },
+            modal: {
+              ondismiss: function () {
+                if (isVerifying || isSettled || paymentFailedHandled) return;
+                setStatus(
+                  "warn",
+                  "Checkout closed before completion.",
+                  false
+                );
+                showButtons({ open: true, sync: true });
+              },
+            },
+          };
+
+          const rzp = new window.Razorpay(options);
+          rzp.on("payment.failed", function (resp) {
+            if (isVerifying || isSettled) return;
+            paymentFailedHandled = true;
+            const desc =
+              resp?.error?.description ||
+              "Payment failed. Please try again.";
+            setStatus("error", desc, false);
+            showButtons({ open: true, sync: true });
+          });
+
+          rzp.open();
+        }
+
+          btnOpen.addEventListener("click", openRazorpayCheckout);
+          btnSync.addEventListener("click", () => runSyncOrder(false));
+          btnClose.addEventListener("click", closeCheckoutTab);
+
+          openRazorpayCheckout();
+          return true;
+        }
+
+        function tryInitializeFromStorage() {
+          const stored = readPayloadFromStorage();
+          if (stored) {
+            return startCheckoutWithPayload(stored);
+          }
+          return false;
+        }
+
+        window.addEventListener("applyflow:checkout-ready", () => {
+          tryInitializeFromStorage();
+        });
+
+        window.addEventListener("message", (event) => {
+          if (event.data?.type !== "APPLYFLOW_CHECKOUT_PAYLOAD") return;
+          const payload = event.data.payload;
+          if (!payload) return;
+          try {
+            window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+          } catch {
+            // Ignore storage quota errors.
+          }
+          startCheckoutWithPayload(payload);
+        });
+
+        if (!tryInitializeFromStorage()) {
+          elSummaryBox.classList.add("hidden");
+          setStatus("info", "Preparing secure checkout...", true);
+          showButtons({});
+          waitTimeoutId = window.setTimeout(() => {
+            if (initialized) return;
+            setStatus(
+              "error",
+              "Checkout session not found. Please return to the ApplyFlow extension and start your purchase again.",
+              false
+            );
+            showButtons({ close: true });
+            btnClose.addEventListener("click", closeCheckoutTab);
+          }, 2500);
+        }
+      })();
+    </script>
+  </body>
+</html>

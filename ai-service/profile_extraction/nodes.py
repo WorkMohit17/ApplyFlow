@@ -8,26 +8,31 @@ from typing import Any
 
 import pymupdf
 import pymupdf4llm
-from config import minio_storage, settings
 from docx import Document
 from docx.table import Table
 from docx.text.hyperlink import Hyperlink
 from docx.text.paragraph import Paragraph
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
+
+from config import minio_storage, settings
 from schemas import ExtractedProfileDTO
 
 from .prompts import (
+    CLASSIFIER_SYSTEM_PROMPT,
+    CLASSIFIER_USER_PROMPT_TEMPLATE,
     PROMPT_VERSION,
     REPAIR_PROMPT_TEMPLATE,
     SYSTEM_PROMPT,
     USER_PROMPT_TEMPLATE,
 )
-from .state import ProfileExtractionState
+from .state import ProfileExtractionState, ResumeRelevanceCheck
 
 logger = logging.getLogger(__name__)
 
 MIN_EXTRACTED_ALNUM_CHARS = 40
+MIN_RESUME_WORDS = 15
+_UNICODE_WORD_RE = re.compile(r"[^\W\d_]{2,}", re.UNICODE)
 
 
 # ---------------------------------------------------------------------------
@@ -390,6 +395,16 @@ def parse_document_node(state: ProfileExtractionState) -> dict[str, Any]:
             "retryable": False,
         }
 
+    heuristic_reason = _heuristic_non_resume_reason(extracted_text)
+    if heuristic_reason:
+        logger.info("Heuristic rejected resumeId=%s: %s", state.get("resume_id"), heuristic_reason)
+        return {
+            "is_valid_resume": False,
+            "error_code": "NOT_A_RESUME",
+            "error_message": f"Uploaded document does not appear to be a resume: {heuristic_reason}",
+            "retryable": False,
+        }
+
     normalized_for_hash = re.sub(r"\s+", " ", extracted_text).strip().lower()
     content_hash = hashlib.sha256(normalized_for_hash.encode("utf-8")).hexdigest()
 
@@ -553,4 +568,115 @@ def validate_and_score_node(state: ProfileExtractionState) -> dict[str, Any]:
         "confidence_score": confidence_score,
         "validation_error": None,
         "latency_ms": total_latency_ms,
+    }
+
+def _heuristic_non_resume_reason(extracted_text: str) -> str | None:
+    words = _UNICODE_WORD_RE.findall(extracted_text)
+    if len(words) < MIN_RESUME_WORDS:
+        return f"Only {len(words)} readable words found; too sparse to be a resume."
+
+    non_ws_count = sum(1 for ch in extracted_text if not ch.isspace())
+    alpha_count = sum(1 for ch in extracted_text if ch.isalpha())
+    if non_ws_count > 0 and (alpha_count / non_ws_count) < 0.35:
+        return "Document text is mostly symbols or numbers rather than a readable resume."
+
+    unique_ratio = len({w.lower() for w in words}) / len(words)
+    if unique_ratio < 0.25:
+        return "Document text appears repetitive or spam-like rather than a resume."
+
+    return None
+
+
+def classify_resume_node(state: ProfileExtractionState) -> dict[str, Any]:
+    if not settings.RESUME_CLASSIFICATION_ENABLED:
+        return {"is_valid_resume": True}
+
+    snippet = state["extracted_text"][: max(500, settings.RESUME_CLASSIFICATION_MAX_CHARS)]
+    messages = [
+        SystemMessage(content=CLASSIFIER_SYSTEM_PROMPT),
+        HumanMessage(
+            content=CLASSIFIER_USER_PROMPT_TEMPLATE.format(
+                file_type=(state.get("file_type") or "UNKNOWN").upper(),
+                snippet=snippet,
+            )
+        ),
+    ]
+
+    try:
+        llm = get_llm()
+        classifier_llm = llm.with_structured_output(
+            ResumeRelevanceCheck,
+            method="json_schema",
+            strict=False,
+            include_raw=True,
+        )
+        call_start = time.perf_counter()
+        result = classifier_llm.invoke(messages)
+        elapsed_ms = int((time.perf_counter() - call_start) * 1000)
+    except ValueError as cfg_exc:
+        return {
+            "error_code": "LLM_CONFIG_ERROR",
+            "error_message": str(cfg_exc),
+            "retryable": False,
+        }
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Resume relevance classifier failed for resumeId=%s; proceeding to extraction: %s",
+            state.get("resume_id"),
+            exc,
+        )
+        return {"is_valid_resume": True}
+
+    raw_msg = result.get("raw")
+    check: ResumeRelevanceCheck | None = result.get("parsed")
+    parsing_error = result.get("parsing_error")
+    in_tok, out_tok, tot_tok = _extract_token_usage(raw_msg)
+
+    telemetry = {
+        "prompt_tokens": state.get("prompt_tokens", 0) + in_tok,
+        "completion_tokens": state.get("completion_tokens", 0) + out_tok,
+        "total_tokens": state.get("total_tokens", 0) + tot_tok,
+        "latency_ms": state.get("latency_ms", 0) + elapsed_ms,
+    }
+
+    if parsing_error is not None or check is None:
+        logger.warning(
+            "Resume relevance classifier returned unparseable output for resumeId=%s; proceeding: %s",
+            state.get("resume_id"),
+            parsing_error,
+        )
+        return {**telemetry, "is_valid_resume": True}
+
+    logger.info(
+        "Classified resumeId=%s is_resume=%s type=%s confidence=%.2f tokens=%d latencyMs=%d",
+        state.get("resume_id"),
+        check.is_resume,
+        check.document_type,
+        check.confidence,
+        tot_tok,
+        elapsed_ms,
+    )
+
+    if not check.is_resume and check.confidence >= settings.RESUME_CLASSIFICATION_MIN_CONFIDENCE:
+        return {
+            **telemetry,
+            "is_valid_resume": False,
+            "classification_confidence": check.confidence,
+            "detected_document_type": check.document_type,
+            "classification_reason": check.reason,
+            "error_code": "NOT_A_RESUME",
+            "error_message": (
+                f"Uploaded document does not appear to be a resume "
+                f"(detected: {check.document_type}, confidence: {check.confidence:.2f}). "
+                f"{check.reason}"
+            ),
+            "retryable": False,
+        }
+
+    return {
+        **telemetry,
+        "is_valid_resume": True,
+        "classification_confidence": check.confidence,
+        "detected_document_type": check.document_type,
+        "classification_reason": check.reason,
     }

@@ -2,11 +2,13 @@ import time
 from functools import lru_cache
 from typing import Literal
 
-from config import settings
 from langgraph.graph import END, START, StateGraph
+
+from config import settings
 from schemas import ResumeExtractionRequestedEventDTO
 
 from .nodes import (
+    classify_resume_node,
     download_resume_node,
     extract_profile_node,
     parse_document_node,
@@ -22,8 +24,14 @@ def _route_after_download(state: ProfileExtractionState) -> Literal["parse_docum
     return "parse_document"
 
 
-def _route_after_parse(state: ProfileExtractionState) -> Literal["extract_profile", "__end__"]:
+def _route_after_parse(state: ProfileExtractionState) -> Literal["classify_resume", "__end__"]:
     if state.get("error_code"):
+        return END
+    return "classify_resume"
+
+
+def _route_after_classify(state: ProfileExtractionState) -> Literal["extract_profile", "__end__"]:
+    if state.get("error_code") or state.get("is_valid_resume") is False:
         return END
     return "extract_profile"
 
@@ -43,6 +51,7 @@ def build_profile_extraction_graph():
 
     builder.add_node("download_resume", download_resume_node)
     builder.add_node("parse_document", parse_document_node)
+    builder.add_node("classify_resume", classify_resume_node)
     builder.add_node("extract_profile", extract_profile_node)
     builder.add_node("validate_and_score", validate_and_score_node)
 
@@ -55,6 +64,11 @@ def build_profile_extraction_graph():
     builder.add_conditional_edges(
         "parse_document",
         _route_after_parse,
+        {"classify_resume": "classify_resume", END: END},
+    )
+    builder.add_conditional_edges(
+        "classify_resume",
+        _route_after_classify,
         {"extract_profile": "extract_profile", END: END},
     )
     builder.add_edge("extract_profile", "validate_and_score")
@@ -85,6 +99,7 @@ def run_profile_extraction(
         "quota_reservation_key": request.quotaReservationKey,
         "attempt_number": request.attemptNumber or 1,
         "correlation_id": correlation_id,
+        "is_valid_resume": None,
         "model_name": settings.OPENAI_MODEL,
         "prompt_version": PROMPT_VERSION,
         "llm_attempts": 0,

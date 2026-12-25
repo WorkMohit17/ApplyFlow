@@ -1,5 +1,6 @@
 package com.applyflow.job_service.services.impl;
 
+import com.applyflow.job_service.analytics.AnalyticsServiceClient;
 import com.applyflow.job_service.dtos.request.SaveJobRequest;
 import com.applyflow.job_service.dtos.request.UpdateSavedJobStatusRequest;
 import com.applyflow.job_service.dtos.response.JobExtractionStatusResponse;
@@ -25,6 +26,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Optional;
@@ -40,6 +43,7 @@ public class JobQueryServiceImpl implements JobQueryService {
     private final JobQueryMapper jobQueryMapper;
     private final JobCaptureMapper jobCaptureMapper;
     private final TransactionTemplate transactionTemplate;
+    private final AnalyticsServiceClient analyticsServiceClient;
 
     @Override
     @Transactional(readOnly = true)
@@ -186,6 +190,8 @@ public class JobQueryServiceImpl implements JobQueryService {
         SavedJobEntity savedJob = savedJobRepository.findByIdAndUserId(savedJobId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Saved job not found with id: " + savedJobId));
 
+        Long jobPostingId = savedJob.getJobPosting() != null ? savedJob.getJobPosting().getId() : null;
+
         // Detach any linked application so deleting the bookmark does not delete or break the application
         if (savedJob.getJobApplication() != null) {
             savedJob.getJobApplication().setSavedJob(null);
@@ -193,7 +199,26 @@ public class JobQueryServiceImpl implements JobQueryService {
         }
 
         savedJobRepository.delete(savedJob);
+        runAfterCommit(() -> analyticsServiceClient.decrementSavedJobCountSilently(
+                userId,
+                savedJobId,
+                jobPostingId
+        ));
+
         log.info("Removed saved job [userId={}, savedJobId={}]", userId, savedJobId);
+    }
+
+    private void runAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
     }
 
     private void ensureUserHasAccess(Long userId, Long jobPostingId) {

@@ -1,5 +1,6 @@
 package com.applyflow.job_service.services.impl;
 
+import com.applyflow.job_service.analytics.AnalyticsServiceClient;
 import com.applyflow.job_service.dtos.events.ApplicationSelectedEventDTO;
 import com.applyflow.job_service.dtos.events.ApplicationSubmittedEventDTO;
 import com.applyflow.job_service.dtos.request.CreateApplicationRequest;
@@ -45,6 +46,7 @@ public class JobApplicationServiceImpl implements JobApplicationService {
     private final SavedJobRepository savedJobRepository;
     private final JobApplicationMapper jobApplicationMapper;
     private final JobEventPublisher jobEventPublisher;
+    private final AnalyticsServiceClient analyticsServiceClient;
 
     @Override
     @Transactional
@@ -223,13 +225,37 @@ public class JobApplicationServiceImpl implements JobApplicationService {
         JobApplicationEntity application = jobApplicationRepository.findWithDetailsByIdAndUserId(applicationId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Job application not found with id: " + applicationId));
 
+        Long jobPostingId = application.getJobPosting() != null ? application.getJobPosting().getId() : null;
+        String companyName = application.getCompanyName();
+        boolean countsAsSubmitted = !isPreSubmissionStatus(application.getStatus());
+
         if (application.getSavedJob() != null) {
             application.getSavedJob().setJobApplication(null);
             application.setSavedJob(null);
         }
 
         jobApplicationRepository.delete(application);
-        log.info("Deleted job application [userId={}, applicationId={}]", userId, applicationId);
+
+        if (countsAsSubmitted) {
+            runAfterCommit(() -> analyticsServiceClient.decrementApplicationSubmittedSilently(
+                    userId,
+                    applicationId,
+                    jobPostingId,
+                    companyName
+            ));
+        }
+
+        log.info("Deleted job application [userId={}, applicationId={}, countsAsSubmitted={}]",
+                userId, applicationId, countsAsSubmitted);
+    }
+
+    private boolean isPreSubmissionStatus(ApplicationStatus status) {
+        if (status == null) {
+            return true;
+        }
+        String name = status.name().toUpperCase(Locale.ROOT);
+        // Adjust if your ApplicationStatus enum defines additional pre-submission states
+        return name.equals("DRAFT") || name.equals("SAVED") || name.equals("SELECTED") || name.equals("PENDING");
     }
 
     private SavedJobEntity resolveSavedJobForApplication(Long userId, Long jobPostingId, Long requestedSavedJobId) {

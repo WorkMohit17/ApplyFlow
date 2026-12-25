@@ -16,6 +16,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -59,5 +60,29 @@ public class PaymentController {
             @Max(value = 100, message = "Page size must not exceed 100") int size
     ) {
         return ResponseEntity.ok(paymentService.getPaymentHistory(userId, PageRequest.of(page, size)));
+    }
+
+    @GetMapping("/orders/{orderId}")
+    public ResponseEntity<PaymentOrderResponse> getPaymentOrder(
+            @RequestHeader(USER_ID_HEADER) @Positive(message = "X-User-Id must be positive") Long userId,
+            @PathVariable @Positive(message = "orderId must be positive") Long orderId
+    ) {
+        return ResponseEntity.ok(paymentService.getPaymentOrder(userId, orderId));
+    }
+
+    @PostMapping("/orders/{orderId}/sync")
+    public ResponseEntity<PaymentOrderResponse> syncPaymentOrder(
+            @RequestHeader(USER_ID_HEADER) @Positive(message = "X-User-Id must be positive") Long userId,
+            @PathVariable @Positive(message = "orderId must be positive") Long orderId
+    ) {
+        return ResponseEntity.ok(paymentService.syncPaymentOrder(userId, orderId));
+    }
+
+    @PostMapping("/orders/{orderId}/cancel")
+    public ResponseEntity<PaymentOrderResponse> cancelPaymentOrder(
+            @RequestHeader(USER_ID_HEADER) @Positive(message = "X-User-Id must be positive") Long userId,
+            @PathVariable @Positive(message = "orderId must be positive") Long orderId
+    ) {
+        return ResponseEntity.ok(paymentService.cancelPaymentOrder(userId, orderId));
     }
 }
