@@ -1,0 +1,82 @@
+# version: "3.9"   # Docker Compose V2 mein deprecated hai
+name: applyflow-data
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: applyflow-mysql
+    restart: unless-stopped
+    command:
+      # Agar Account A t4g.small (2 GiB) ho toh 256M kar dena; t4g.medium (4 GiB) par 512M theek hai
+      - --innodb-buffer-pool-size=256M
+      - --max-connections=100
+      - --performance-schema=OFF
+      - --skip-mysqlx
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_APP_USER: ${MYSQL_APP_USER}
+      MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD}
+      IDENTITY_DB_NAME: ${IDENTITY_DB_NAME}
+      PROFILE_DB_NAME: ${PROFILE_DB_NAME}
+      JOB_DB_NAME: ${JOB_DB_NAME}
+      ANALYTICS_DB_NAME: ${ANALYTICS_DB_NAME}
+      BILLING_DB_NAME: ${BILLING_DB_NAME}
+      TZ: Asia/Kolkata
+    # CRITICAL: AWS Security Group mein port 3306 SIRF Account B ke Elastic IP (/32) se allow karna!
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./infra/mysql/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - applyflow-data-net
+    logging: *default-logging
+    mem_limit: 1280m
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  minio:
+    image: minio/minio:latest
+    container_name: applyflow-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY}
+    ports:
+      # CRITICAL: AWS Security Group mein port 9000 SIRF Account B ke Elastic IP (/32) se allow karna!
+      - "9000:9000"
+      # Console sirf localhost pe bound — Windows se SSH tunnel lagakar kholna
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - applyflow-data-net
+    logging: *default-logging
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+networks:
+  applyflow-data-net:
+    driver: bridge
+
+volumes:
+  mysql_data:
+  minio_data:
