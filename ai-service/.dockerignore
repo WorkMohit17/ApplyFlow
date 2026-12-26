@@ -1,7 +1,9 @@
-target/
+venv/
+.venv/
+__pycache__/
+*.pyc
 .git/
 .idea/
-*.iml
 .env
 .env.*
 docker-compose*.yml
