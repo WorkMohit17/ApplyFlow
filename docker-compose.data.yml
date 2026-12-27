@@ -13,7 +13,7 @@ services:
     container_name: applyflow-mysql
     restart: unless-stopped
     command:
-      # Agar Account A t4g.small (2 GiB) ho toh 256M kar dena; t4g.medium (4 GiB) par 512M theek hai
+      # t3.small (2 GiB RAM) ke liye tuned
       - --innodb-buffer-pool-size=256M
       - --max-connections=100
       - --performance-schema=OFF
@@ -39,7 +39,7 @@ services:
     networks:
       - applyflow-data-net
     logging: *default-logging
-    mem_limit: 1280m
+    mem_limit: 900m
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
       interval: 10s
@@ -66,12 +66,6 @@ services:
       - applyflow-data-net
     logging: *default-logging
     mem_limit: 512m
-    healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 15s
-      timeout: 5s
-      retries: 10
-      start_period: 15s
 
 networks:
   applyflow-data-net:

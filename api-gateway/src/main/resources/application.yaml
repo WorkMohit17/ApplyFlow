@@ -19,6 +19,7 @@ spring:
                 allowedOriginPatterns:
                   - "chrome-extension://*"
                   - "http://localhost:3000"
+                  - "https://checkout.payingforapplyjobscredits.store"
                 allowedMethods:
                   - GET
                   - POST

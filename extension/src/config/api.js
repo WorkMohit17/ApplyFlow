@@ -303,12 +303,12 @@ export function installGlobalApiInterceptor() {
 
     const mergedHeaders = isApiCall
       ? {
-          ...(isNgrokHost() ? { "ngrok-skip-browser-warning": "true" } : {}),
-          ...(cachedAccessToken
-            ? { Authorization: `Bearer ${cachedAccessToken}` }
-            : {}),
-          ...(init.headers || {}),
-        }
+        ...(isNgrokHost() ? { "ngrok-skip-browser-warning": "true" } : {}),
+        ...(cachedAccessToken
+          ? { Authorization: `Bearer ${cachedAccessToken}` }
+          : {}),
+        ...(init.headers || {}),
+      }
       : init.headers;
 
     const requestInit = isApiCall
@@ -325,12 +325,12 @@ export function installGlobalApiInterceptor() {
       if (refreshed) {
         const retryHeaders = isApiCall
           ? {
-              ...(isNgrokHost() ? { "ngrok-skip-browser-warning": "true" } : {}),
-              ...(cachedAccessToken
-                ? { Authorization: `Bearer ${cachedAccessToken}` }
-                : {}),
-              ...(init.headers || {}),
-            }
+            ...(isNgrokHost() ? { "ngrok-skip-browser-warning": "true" } : {}),
+            ...(cachedAccessToken
+              ? { Authorization: `Bearer ${cachedAccessToken}` }
+              : {}),
+            ...(init.headers || {}),
+          }
           : init.headers;
         const retryResponse = await nativeFetch(input, {
           ...requestInit,

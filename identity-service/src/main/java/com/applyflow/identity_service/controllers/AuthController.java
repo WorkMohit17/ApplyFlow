@@ -59,7 +59,10 @@ public class AuthController {
     private long refreshTokenExpirationDays;
 
     @Value("${app.cookie.secure:false}")
-    private boolean secureCookie;
+    private boolean cookieSecure;
+
+    @Value("${app.cookie.domain:}")
+    private String cookieDomain;
 
     @PostMapping("/auth/register/request-otp")
     public ResponseEntity<OtpSentResponseDTO> requestSignupOtp(@Valid @RequestBody RegisterRequestDTO request) {
@@ -184,13 +187,21 @@ public class AuthController {
     }
 
     private void addCookie(HttpServletResponse response, String name, String value, String path, Duration maxAge) {
-        ResponseCookie cookie = ResponseCookie.from(name, value)
-                .httpOnly(true)
-                .secure(secureCookie)
-                .sameSite(secureCookie ? "None" : "Lax")
-                .path(path)
-                .maxAge(maxAge)
-                .build();
+        ResponseCookie cookie = buildCookie(name, value, path, maxAge);
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+    }
+
+    private ResponseCookie buildCookie(String name, String value, String path, Duration maxAge) {
+        ResponseCookie.ResponseCookieBuilder builder = ResponseCookie.from(name, value)
+                .httpOnly(true)
+                .secure(cookieSecure)
+                .sameSite(cookieSecure ? "None" : "Lax")
+                .path(path)
+                .maxAge(maxAge);
+
+        if (cookieDomain != null && !cookieDomain.isBlank()) {
+            builder.domain(cookieDomain.trim());
+        }
+        return builder.build();
     }
 }
