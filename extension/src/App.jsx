@@ -40,9 +40,18 @@ export default function App() {
   const [isSessionExpired, setIsSessionExpired] = useState(false);
   const fetchingUserRef = useRef(false);
 
+  const isDashboardThemeAllowed =
+    screen === "dashboard" ||
+    screen === "authenticated" ||
+    screen === "upload-resume" ||
+    screen === "resume-status";
+
   useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
-  }, [theme]);
+    document.documentElement.setAttribute(
+      "data-theme",
+      isDashboardThemeAllowed ? theme : "light"
+    );
+  }, [theme, isDashboardThemeAllowed]);
 
   useEffect(() => {
     let active = true;
@@ -229,7 +238,15 @@ export default function App() {
     setIsSessionExpired(false);
     clearAuthAccessToken();
     if (typeof chrome !== "undefined" && chrome.storage?.local) {
-      chrome.storage.local.remove([SESSION_EXPIRED_KEY]);
+      chrome.storage.local.remove([
+        SESSION_EXPIRED_KEY,
+        "applyflow_job_comparisons",
+      ]);
+    }
+    try {
+      window.localStorage.removeItem("applyflow_job_comparisons");
+    } catch {
+      // Ignore storage cleanup errors.
     }
     setUserProfile(null);
     setResumeMeta(null);
@@ -403,7 +420,7 @@ export default function App() {
           </div>
           <h1 className="auth-title">You&apos;re Signed In</h1>
           <p className="auth-subtitle">
-            Welcome to ApplyFlow, {displayName}! You are ready to save and track
+            Welcome to ApplyJobs, {displayName}! You are ready to save and track
             jobs.
           </p>
           <button
@@ -433,18 +450,18 @@ export default function App() {
           <div className="brand-lockup">
             <img
               src="assets/logo.png"
-              alt="ApplyFlow logo"
+              alt="ApplyJobs logo"
               className="brand-logo"
               width="28"
               height="28"
             />
-            <span className="brand-name">ApplyFlow</span>
+            <span className="brand-name">ApplyJobs</span>
           </div>
         </header>
 
         <section className="hero" aria-labelledby="hero-title">
           <h1 id="hero-title" className="hero-title">
-            Welcome to ApplyFlow
+            Welcome to ApplyJobs
           </h1>
           <p className="hero-subtitle">Your job search, organized.</p>
           <p className="hero-description">

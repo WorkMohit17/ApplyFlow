@@ -468,6 +468,7 @@ export default function JobDetailsTab({
 
       <ComparisonSection
         jobPostingId={job.id}
+        savedJobId={savedJob?.id}
         userId={userId}
         activeResume={activeResume}
       />

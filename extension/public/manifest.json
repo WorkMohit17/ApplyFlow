@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "ApplyFlow",
+  "name": "ApplyJobs",
   "version": "0.1.0",
   "description": "Your job search, organized. Save jobs from across the web, analyze how well they match your resume, and manage all your applications in one place.",
   "icons": {
@@ -17,7 +17,7 @@
       "48": "assets/logo.png",
       "128": "assets/logo.png"
     },
-    "default_title": "ApplyFlow"
+    "default_title": "ApplyJobs"
   },
   "background": {
     "service_worker": "background.js"
@@ -30,11 +30,7 @@
     "alarms"
   ],
   "host_permissions": [
-    "http://localhost:8080/*",
-    "http://127.0.0.1:8080/*",
-    "http://localhost:3000/*",
-    "http://127.0.0.1:3000/*",
-    "https://*.ngrok-free.dev/*",
-    "https://*.ngrok-free.app/*"
+    "https://api.payingforapplyjobscredits.store/*",
+    "https://checkout.payingforapplyjobscredits.store/*"
   ]
 }

@@ -292,12 +292,12 @@ export default function DashboardScreen({
         <div className="sidebar-brand">
           <img
             src="assets/logo.png"
-            alt="ApplyFlow logo"
+            alt="ApplyJobs logo"
             className="sidebar-logo"
             width="24"
             height="24"
           />
-          <span className="sidebar-brand-name">ApplyFlow</span>
+          <span className="sidebar-brand-name">ApplyJobs</span>
         </div>
 
         <nav className="sidebar-nav">

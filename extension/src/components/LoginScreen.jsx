@@ -1,7 +1,6 @@
 import { useState } from "react";
 import {
   API_ENDPOINTS,
-  APP_URL,
   extractAndStoreAccessToken,
   getApiUrl,
   isInputValidationError,
@@ -164,7 +163,7 @@ export default function LoginScreen({
 
       <header className="auth-header">
         <h1 className="auth-title">Welcome Back</h1>
-        <p className="auth-subtitle">Sign in to continue with ApplyFlow.</p>
+        <p className="auth-subtitle">Sign in to continue with ApplyJobs.</p>
       </header>
 
       <form className="auth-form" onSubmit={handleSubmit} noValidate>
@@ -360,30 +359,6 @@ export default function LoginScreen({
         >
           Create Account
         </button>
-      </p>
-
-      <hr className="auth-divider" />
-
-      <p className="terms-text terms-text--compact">
-        By continuing, you agree to our{" "}
-        <a
-          href={`${APP_URL}/terms`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-link"
-        >
-          Terms of Service
-        </a>{" "}
-        and{" "}
-        <a
-          href={`${APP_URL}/privacy`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-link"
-        >
-          Privacy Policy
-        </a>
-        .
       </p>
     </main>
   );

@@ -133,6 +133,9 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
       const next = changes[CAPTURE_STATUS_KEY].newValue;
       setCaptureBanner(next || null);
       if (
+        next?.extractionStatus === "RECEIVED" ||
+        next?.extractionStatus === "PENDING" ||
+        next?.extractionStatus === "PROCESSING" ||
         next?.extractionStatus === "COMPLETED" ||
         next?.extractionStatus === "FAILED"
       ) {
@@ -159,61 +162,35 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
         </div>
       </div>
 
-      {captureBanner && (() => {
-        const isBannerProcessing =
-          !captureBanner.outOfCredits &&
-          (captureBanner.extractionStatus === "RECEIVED" ||
-            captureBanner.extractionStatus === "PENDING" ||
-            captureBanner.extractionStatus === "PROCESSING");
-
-        return (
+      {captureBanner &&
+        (captureBanner.outOfCredits ||
+          captureBanner.extractionStatus === "WAITING_FOR_CREDITS" ||
+          captureBanner.extractionStatus === "FAILED") && (
           <div
             className={`capture-banner ${
               captureBanner.outOfCredits ||
               captureBanner.extractionStatus === "WAITING_FOR_CREDITS"
                 ? "capture-banner--warning"
-                : captureBanner.extractionStatus === "FAILED"
-                ? "capture-banner--error"
-                : captureBanner.extractionStatus === "COMPLETED"
-                ? "capture-banner--success"
-                : "capture-banner--info"
+                : "capture-banner--error"
             }`}
             role="status"
           >
-            <div className="capture-banner-text capture-banner-text--full">
-              {isBannerProcessing ? (
-                <div className="processing-strip-wrap">
-                  <div className="processing-strip-label">
-                    {captureBanner.pageTitle
-                      ? `Saving "${captureBanner.pageTitle}"...`
-                      : "Saving job..."}
-                  </div>
-                  <div
-                    className="af-color-strip-loader"
-                    aria-label="Processing job"
-                  />
-                </div>
-              ) : (
-                <>
-                  <strong>
-                    {captureBanner.outOfCredits ||
-                    captureBanner.extractionStatus === "WAITING_FOR_CREDITS"
-                      ? "Out of Credits"
-                      : captureBanner.extractionStatus}
-                  </strong>
-                  <span>
-                    {captureBanner.message
-                      ? sanitizeUserError(
-                          captureBanner.message,
-                          "Unable to save this job. Please try again.",
-                          "job"
-                        )
-                      : captureBanner.pageTitle
-                      ? `Saving "${captureBanner.pageTitle}"`
-                      : "Processing job capture..."}
-                  </span>
-                </>
-              )}
+            <div className="capture-banner-text">
+              <strong>
+                {captureBanner.outOfCredits ||
+                captureBanner.extractionStatus === "WAITING_FOR_CREDITS"
+                  ? "Out of Credits"
+                  : captureBanner.extractionStatus}
+              </strong>
+              <span>
+                {captureBanner.message
+                  ? sanitizeUserError(
+                      captureBanner.message,
+                      "Unable to save this job. Please try again.",
+                      "job"
+                    )
+                  : "Unable to save this job. Please try again."}
+              </span>
             </div>
             <button
               type="button"
@@ -224,8 +201,7 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
               ×
             </button>
           </div>
-        );
-      })()}
+        )}
 
       <div className="jobs-filter-bar">
         <select
@@ -278,7 +254,7 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
         <div className="dash-empty">
           <p className="dash-empty-title">No Saved Jobs</p>
           <p className="dash-empty-sub">
-            Browse any job portal, right-click, and select Save to ApplyFlow.
+            Browse any job portal, right-click, and select Save to ApplyJobs.
           </p>
         </div>
       ) : (

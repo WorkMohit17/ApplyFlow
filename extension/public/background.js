@@ -1,4 +1,4 @@
-const DEFAULT_API_HOST = "http://localhost:8080";
+const DEFAULT_API_HOST = "https://api.payingforapplyjobscredits.store";
 const API_HOST_STORAGE_KEY = "applyflow_api_host";
 const ACCESS_TOKEN_STORAGE_KEY = "applyflow_access_token";
 const POPUP_STATE_KEY = "applyflow_popup_state";
@@ -41,7 +41,7 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: "save-to-applyflow",
-      title: "Save to ApplyFlow",
+      title: "Save to ApplyJobs",
       contexts: ["page", "link", "selection"],
     });
   });
@@ -175,7 +175,7 @@ function formatCaptureErrorMessage(rawMessage) {
     return "You are out of credits to save this job.";
   }
   if (
-    /(\[[A-Z0-9_]{3,}\]|service|gateway|kafka|redis|postgres|exception|confidence:|detected:|localhost)/i.test(
+    /(\[[A-Z0-9_]{3,}\]|service|gateway|kafka|redis|postgres|exception|confidence:|detected:)/i.test(
       raw
     )
   ) {
@@ -255,7 +255,7 @@ async function pollCaptureStatus(captureId, pageTitle) {
         captureId,
         pageTitle,
         extractionStatus: "FAILED",
-        message: "Could not connect to ApplyFlow server while polling job.",
+        message: "Unable to connect while checking saved job status.",
         updatedAt: new Date().toISOString(),
       });
       setBadge("ERR", "#DC2626");
@@ -275,7 +275,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (!userId) {
     saveCaptureState({
       extractionStatus: "FAILED",
-      message: "Please sign in to ApplyFlow before saving jobs.",
+      message: "Please sign in to ApplyJobs before saving jobs.",
       updatedAt: new Date().toISOString(),
     });
     setBadge("!", "#EA580C");
@@ -311,7 +311,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   saveCaptureState({
     pageTitle: extracted.pageTitle,
     extractionStatus: "RECEIVED",
-    message: "Saving job to ApplyFlow...",
+    message: "Saving job to ApplyJobs...",
     updatedAt: new Date().toISOString(),
   });
 

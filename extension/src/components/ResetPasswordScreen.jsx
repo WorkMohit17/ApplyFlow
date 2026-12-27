@@ -84,7 +84,7 @@ export default function ResetPasswordScreen({
       <header className="auth-header">
         <h1 className="auth-title">Set New Password</h1>
         <p className="auth-subtitle">
-          Create a strong new password for your ApplyFlow account.
+          Create a strong new password for your ApplyJobs account.
         </p>
       </header>
 

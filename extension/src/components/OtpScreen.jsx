@@ -28,6 +28,7 @@ export default function OtpScreen({
   const [apiErrors, setApiErrors] = useState([]);
   const [isVerifying, setIsVerifying] = useState(false);
   const [isResending, setIsResending] = useState(false);
+  const [showSpamNotice, setShowSpamNotice] = useState(true);
   const inputRefs = useRef([]);
 
   useEffect(() => {
@@ -202,9 +203,10 @@ export default function OtpScreen({
       );
       setResendTimer(body?.data?.resendAvailableInSeconds ?? 60);
       setDigits(Array(OTP_LENGTH).fill(""));
+      setShowSpamNotice(true);
       inputRefs.current[0]?.focus();
     } catch {
-      setApiErrors(["Could not connect to the server to resend OTP."]);
+      setApiErrors(["Unable to connect right now. Please try again."]);
     } finally {
       setIsResending(false);
     }
@@ -231,6 +233,26 @@ export default function OtpScreen({
           <span>Back</span>
         </button>
       </div>
+
+      {showSpamNotice && (
+        <div className="otp-top-notice" role="status" aria-live="polite">
+          <span className="otp-top-notice-icon" aria-hidden="true">
+            📩
+          </span>
+          <span className="otp-top-notice-text">
+            Check both your <strong>Inbox</strong> and{" "}
+            <strong>Spam / Junk</strong> folder for the OTP.
+          </span>
+          <button
+            type="button"
+            className="otp-top-notice-close"
+            onClick={() => setShowSpamNotice(false)}
+            aria-label="Dismiss OTP notice"
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       <header className="auth-header">
         <h1 className="auth-title">Verify Your Email</h1>

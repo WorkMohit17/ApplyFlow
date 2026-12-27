@@ -1,5 +1,5 @@
 const INTERNAL_DETAIL_PATTERN =
-  /(\[[A-Z0-9_]{3,}\]|profile-service|job-service|billing-service|ai-service|auth-service|analytics-service|capture-service|api-gateway|microservice|kafka|redis|postgres|hibernate|jpa\b|jdbc\b|feign|eureka|localhost:8080|127\.0\.0\.1|confidence\s*:|detected\s*:|exception|stack\s*trace|nullpointer|connection\s*refused|\bsql\b)/i;
+  /(\[[A-Z0-9_]{3,}\]|profile-service|job-service|billing-service|ai-service|auth-service|analytics-service|capture-service|api-gateway|microservice|kafka|redis|postgres|hibernate|jpa\b|jdbc\b|feign|eureka|confidence\s*:|detected\s*:|exception|stack\s*trace|nullpointer|connection\s*refused|\bsql\b)/i;
 
 /**
  * Convert raw backend/network errors into concise, non-technical user-facing copy.

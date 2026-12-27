@@ -1,9 +1,9 @@
 export const API_HOST = (
-  import.meta.env.VITE_API_HOST || "https://caddy-recollect-closure.ngrok-free.dev"
+  import.meta.env.VITE_API_HOST || "https://api.payingforapplyjobscredits.store"
 ).replace(/\/+$/, "");
 
 export const APP_URL = (
-  import.meta.env.VITE_APP_URL || "http://localhost:3000"
+  import.meta.env.VITE_APP_URL || "https://checkout.payingforapplyjobscredits.store"
 ).replace(/\/+$/, "");
 
 export const API_ENDPOINTS = {

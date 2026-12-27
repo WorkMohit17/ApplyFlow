@@ -5,7 +5,7 @@ const STEPS = [
     id: "resume",
     title: "1. Upload Your Resume",
     description:
-      "Upload your resume and let ApplyFlow automatically extract your skills, experience, education, and professional details.",
+      "Upload your resume and let ApplyJobs automatically extract your skills, experience, education, and professional details.",
     accentClass: "step-slide--resume",
     icon: (
       <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -41,7 +41,7 @@ const STEPS = [
     id: "save",
     title: "2. Save Jobs Anywhere",
     description:
-      "Browse job portals and save interesting opportunities directly to ApplyFlow with a right-click.",
+      "Browse job portals and save interesting opportunities directly to ApplyJobs with a right-click.",
     accentClass: "step-slide--save",
     icon: (
       <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
