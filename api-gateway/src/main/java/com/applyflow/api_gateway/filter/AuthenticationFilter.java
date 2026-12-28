@@ -10,7 +10,6 @@ import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
 import org.springframework.core.io.buffer.DataBuffer;
-import org.springframework.http.HttpCookie;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -34,7 +33,6 @@ public class AuthenticationFilter implements GlobalFilter, Ordered {
 
     private static final String USER_ID_HEADER = "X-User-Id";
     private static final String BEARER_PREFIX = "Bearer ";
-    private static final String ACCESS_TOKEN_COOKIE_NAME = "accessToken";
 
     private static final List<String> PUBLIC_PATHS = List.of(
             "/api/v1/auth/register/request-otp",
@@ -92,19 +90,14 @@ public class AuthenticationFilter implements GlobalFilter, Ordered {
 
     private Optional<String> resolveAccessToken(ServerHttpRequest request) {
         String authHeader = request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
-        if (authHeader != null && authHeader.startsWith(BEARER_PREFIX)) {
-            String bearerToken = authHeader.substring(BEARER_PREFIX.length()).trim();
-            if (!bearerToken.isEmpty()) {
-                return Optional.of(bearerToken);
-            }
+        if (authHeader == null || authHeader.length() < BEARER_PREFIX.length()) {
+            return Optional.empty();
         }
-
-        HttpCookie accessCookie = request.getCookies().getFirst(ACCESS_TOKEN_COOKIE_NAME);
-        if (accessCookie != null && !accessCookie.getValue().isBlank()) {
-            return Optional.of(accessCookie.getValue().trim());
+        if (!authHeader.regionMatches(true, 0, BEARER_PREFIX, 0, BEARER_PREFIX.length())) {
+            return Optional.empty();
         }
-
-        return Optional.empty();
+        String bearerToken = authHeader.substring(BEARER_PREFIX.length()).trim();
+        return bearerToken.isEmpty() ? Optional.empty() : Optional.of(bearerToken);
     }
 
     private boolean isPublicPath(String path) {
