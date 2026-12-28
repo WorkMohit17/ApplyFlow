@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ApplyJobs",
   "version": "0.1.0",
-  "description": "Your job search, organized. Save jobs from across the web, analyze how well they match your resume, and manage all your applications in one place.",
+  "description": "Save jobs across the web, match them against your resume, and track every application in one organized workspace.",
   "icons": {
     "16": "assets/logo.png",
     "32": "assets/logo.png",
