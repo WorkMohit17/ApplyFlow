@@ -19,50 +19,21 @@ import com.applyflow.identity_service.entities.UserEntity;
 import com.applyflow.identity_service.exceptions.InvalidTokenException;
 import com.applyflow.identity_service.services.AccountDeletionService;
 import com.applyflow.identity_service.services.AuthService;
-import jakarta.servlet.http.Cookie;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
-import java.time.Duration;
-import java.util.Arrays;
-import java.util.Optional;
-
 @RestController
 @RequiredArgsConstructor
-@Slf4j
 public class AuthController {
 
-    private static final String ACCESS_TOKEN_COOKIE_NAME = "accessToken";
-    private static final String REFRESH_TOKEN_COOKIE_NAME = "refreshToken";
-    private static final String ACCESS_COOKIE_PATH = "/";
+    private static final String REFRESH_TOKEN_EXPIRED_MESSAGE = "expired";
 
     private final AuthService authService;
     private final AccountDeletionService accountDeletionService;
-
-    @Value("${server.servlet.context-path:}")
-    private String contextPath;
-
-    @Value("${jwt.access-token.expiration-ms}")
-    private long accessTokenExpirationMs;
-
-    @Value("${jwt.refresh-token.expiration-days}")
-    private long refreshTokenExpirationDays;
-
-    @Value("${app.cookie.secure:false}")
-    private boolean cookieSecure;
-
-    @Value("${app.cookie.domain:}")
-    private String cookieDomain;
 
     @PostMapping("/auth/register/request-otp")
     public ResponseEntity<OtpSentResponseDTO> requestSignupOtp(@Valid @RequestBody RegisterRequestDTO request) {
@@ -71,50 +42,40 @@ public class AuthController {
     }
 
     @PostMapping("/auth/register/verify-otp")
-    public ResponseEntity<Void> verifySignupOtp(
-            @Valid @RequestBody VerifySignupOtpRequestDTO request,
-            HttpServletResponse response
+    public ResponseEntity<RegisterResponseDTO> verifySignupOtp(
+            @Valid @RequestBody VerifySignupOtpRequestDTO request
     ) {
         RegisterResponseDTO responseDTO = authService.verifySignupOtp(request);
-        clearAuthCookies(response);
-        setAuthCookies(response, responseDTO.getAccessToken(), responseDTO.getRefreshToken());
-        return ResponseEntity.noContent().build();
+        return ResponseEntity.status(HttpStatus.CREATED).body(responseDTO);
     }
 
     @PostMapping("/auth/login")
-    public ResponseEntity<Void> login(
-            @Valid @RequestBody LoginRequestDTO request,
-            HttpServletResponse response
+    public ResponseEntity<LoginResponseDTO> login(
+            @Valid @RequestBody LoginRequestDTO request
     ) {
         LoginResponseDTO responseDTO = authService.login(request);
-        clearAuthCookies(response);
-        setAuthCookies(response, responseDTO.getAccessToken(), responseDTO.getRefreshToken());
-        return ResponseEntity.noContent().build();
+        return ResponseEntity.ok(responseDTO);
     }
 
     @PostMapping("/auth/refresh")
-    public ResponseEntity<Void> refresh(
-            HttpServletRequest request,
-            HttpServletResponse response
+    public ResponseEntity<RefreshTokenResponseDTO> refresh(
+            @RequestBody(required = false) RefreshTokenRequestDTO request
     ) {
-        String resolvedToken = extractCookieValue(request)
-                .orElseThrow(() -> new InvalidTokenException("Refresh token is missing."));
+        if (request == null || request.getRefreshToken() == null || request.getRefreshToken().isBlank()) {
+            throw new InvalidTokenException(REFRESH_TOKEN_EXPIRED_MESSAGE);
+        }
 
-        RefreshTokenResponseDTO responseDTO = authService.refreshToken(new RefreshTokenRequestDTO(resolvedToken));
-        clearAuthCookies(response);
-        setAuthCookies(response, responseDTO.getAccessToken(), responseDTO.getRefreshToken());
-        return ResponseEntity.noContent().build();
+        RefreshTokenResponseDTO responseDTO = authService.refreshToken(request);
+        return ResponseEntity.ok(responseDTO);
     }
 
     @PostMapping("/auth/logout")
     public ResponseEntity<Void> logout(
-            HttpServletRequest request,
-            HttpServletResponse response
+            @RequestBody(required = false) LogoutDTO request
     ) {
-        extractCookieValue(request)
-                .ifPresent(token -> authService.logout(new LogoutDTO(token)));
-
-        clearAuthCookies(response);
+        if (request != null && request.getRefreshToken() != null && !request.getRefreshToken().isBlank()) {
+            authService.logout(request);
+        }
         return ResponseEntity.noContent().build();
     }
 
@@ -148,60 +109,12 @@ public class AuthController {
 
     @DeleteMapping("/users/me")
     public ResponseEntity<AccountDeletionResponse> deleteAccount(
-            @AuthenticationPrincipal UserEntity currentUser,
-            HttpServletResponse response
+            @AuthenticationPrincipal UserEntity currentUser
     ) {
         if (currentUser == null) {
             throw new InvalidTokenException("Unauthenticated request.");
         }
         AccountDeletionResponse deletionResponse = accountDeletionService.deleteAccount(currentUser.getId());
-        clearAuthCookies(response);
         return ResponseEntity.ok(deletionResponse);
-    }
-
-    private Optional<String> extractCookieValue(HttpServletRequest request) {
-        Cookie[] cookies = request.getCookies();
-        if (cookies == null) {
-            log.info("cookies are null!");
-            return Optional.empty();
-        }
-        return Arrays.stream(cookies)
-                .filter(cookie -> REFRESH_TOKEN_COOKIE_NAME.equals(cookie.getName()))
-                .map(Cookie::getValue)
-                .filter(val -> val != null && !val.isBlank())
-                .findFirst();
-    }
-
-    private String getRefreshCookiePath() {
-        return (contextPath == null ? "" : contextPath) + "/auth";
-    }
-
-    private void setAuthCookies(HttpServletResponse response, String accessToken, String refreshToken) {
-        addCookie(response, ACCESS_TOKEN_COOKIE_NAME, accessToken, ACCESS_COOKIE_PATH, Duration.ofMillis(accessTokenExpirationMs));
-        addCookie(response, REFRESH_TOKEN_COOKIE_NAME, refreshToken, getRefreshCookiePath(), Duration.ofDays(refreshTokenExpirationDays));
-    }
-
-    private void clearAuthCookies(HttpServletResponse response) {
-        addCookie(response, ACCESS_TOKEN_COOKIE_NAME, "", ACCESS_COOKIE_PATH, Duration.ZERO);
-        addCookie(response, REFRESH_TOKEN_COOKIE_NAME, "", getRefreshCookiePath(), Duration.ZERO);
-    }
-
-    private void addCookie(HttpServletResponse response, String name, String value, String path, Duration maxAge) {
-        ResponseCookie cookie = buildCookie(name, value, path, maxAge);
-        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
-    }
-
-    private ResponseCookie buildCookie(String name, String value, String path, Duration maxAge) {
-        ResponseCookie.ResponseCookieBuilder builder = ResponseCookie.from(name, value)
-                .httpOnly(true)
-                .secure(cookieSecure)
-                .sameSite(cookieSecure ? "None" : "Lax")
-                .path(path)
-                .maxAge(maxAge);
-
-        if (cookieDomain != null && !cookieDomain.isBlank()) {
-            builder.domain(cookieDomain.trim());
-        }
-        return builder.build();
     }
 }
