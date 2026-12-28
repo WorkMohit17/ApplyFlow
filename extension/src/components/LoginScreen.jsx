@@ -1,7 +1,7 @@
 import { useState } from "react";
 import {
   API_ENDPOINTS,
-  extractAndStoreAccessToken,
+  extractAndStoreTokens,
   getApiUrl,
   isInputValidationError,
 } from "../config/api.js";
@@ -53,7 +53,7 @@ export default function LoginScreen({
       });
 
       if (response.status === 204) {
-        extractAndStoreAccessToken(response, null);
+        await extractAndStoreTokens(response, null);
         onLoginSuccess({ email: trimmedEmail, rememberMe });
         return;
       }
@@ -69,7 +69,7 @@ export default function LoginScreen({
           return;
         }
         const body = await response.json().catch(() => null);
-        extractAndStoreAccessToken(response, body);
+        await extractAndStoreTokens(response, body);
         onLoginSuccess({ email: trimmedEmail, rememberMe });
         return;
       }

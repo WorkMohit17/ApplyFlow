@@ -1,5 +1,9 @@
 import { useState } from "react";
-import { API_ENDPOINTS, getApiUrl } from "../config/api.js";
+import {
+  API_ENDPOINTS,
+  extractAndStoreTokens,
+  getApiUrl,
+} from "../config/api.js";
 import {
   STRONG_PASSWORD_MESSAGE,
   STRONG_PASSWORD_REGEX,
@@ -38,12 +42,19 @@ export default function ResetPasswordScreen({
         }
       );
 
-      if (response.status === 204 || response.ok) {
+      if (response.status === 204) {
+        await extractAndStoreTokens(response, null);
         onResetSuccess();
         return;
       }
 
       const body = await response.json().catch(() => null);
+      if (response.ok) {
+        await extractAndStoreTokens(response, body);
+        onResetSuccess();
+        return;
+      }
+
       const subErrors = body?.error?.subErrors;
       if (Array.isArray(subErrors) && subErrors.length > 0) {
         setApiErrors(subErrors);

@@ -11,7 +11,7 @@ import DashboardScreen from "./components/dashboard/DashboardScreen.jsx";
 import {
   API_ENDPOINTS,
   apiFetch,
-  clearAuthAccessToken,
+  clearAuthTokens,
   refreshSessionToken,
 } from "./config/api.js";
 import { loadPopupState, savePopupState } from "./utils/storage.js";
@@ -224,19 +224,24 @@ export default function App() {
     await fetchCurrentUser(email);
   };
 
-  const handleSignupVerified = async (email = "") => {
+  const handleSignupVerified = async (email = "", user = null) => {
     setResetToken("");
     setIsSessionExpired(false);
     if (typeof chrome !== "undefined" && chrome.storage?.local) {
       await chrome.storage.local.remove([SESSION_EXPIRED_KEY]);
     }
+    if (user) {
+      setUserProfile(user);
+    }
     setScreen("upload-resume");
-    await fetchCurrentUser(email);
+    if (!user?.id) {
+      await fetchCurrentUser(email);
+    }
   };
 
   const handleSignOut = () => {
     setIsSessionExpired(false);
-    clearAuthAccessToken();
+    clearAuthTokens();
     if (typeof chrome !== "undefined" && chrome.storage?.local) {
       chrome.storage.local.remove([
         SESSION_EXPIRED_KEY,
@@ -283,7 +288,9 @@ export default function App() {
           signupData={signupData}
           otpMeta={otpMeta}
           onBack={() => setScreen("signup")}
-          onVerified={() => handleSignupVerified(signupData.email)}
+          onVerified={({ user }) =>
+            handleSignupVerified(signupData.email, user)
+          }
         />
       );
     }

@@ -159,62 +159,179 @@ export function getApiBaseUrl() {
 
 const API_HOST_STORAGE_KEY = "applyflow_api_host";
 const ACCESS_TOKEN_STORAGE_KEY = "applyflow_access_token";
+const REFRESH_TOKEN_STORAGE_KEY = "applyflow_refresh_token";
 let cachedAccessToken = null;
+let cachedRefreshToken = null;
 
 function isNgrokHost(urlString = API_HOST) {
   return String(urlString).toLowerCase().includes("ngrok");
 }
 
-function loadCachedTokenFromStorage() {
-  if (cachedAccessToken) return Promise.resolve(cachedAccessToken);
+function readLocalFallback(key) {
+  try {
+    return typeof window !== "undefined" && window.localStorage
+      ? window.localStorage.getItem(key) || null
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalFallback(key, value) {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    if (value) {
+      window.localStorage.setItem(key, value);
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+async function loadTokensFromStorage() {
+  if (cachedAccessToken && cachedRefreshToken) {
+    return {
+      accessToken: cachedAccessToken,
+      refreshToken: cachedRefreshToken,
+    };
+  }
+
   if (typeof chrome !== "undefined" && chrome.storage?.local) {
     return new Promise((resolve) => {
-      chrome.storage.local.get([ACCESS_TOKEN_STORAGE_KEY], (res) => {
-        cachedAccessToken = res?.[ACCESS_TOKEN_STORAGE_KEY] || null;
-        resolve(cachedAccessToken);
-      });
+      chrome.storage.local.get(
+        [ACCESS_TOKEN_STORAGE_KEY, REFRESH_TOKEN_STORAGE_KEY],
+        (res) => {
+          cachedAccessToken =
+            res?.[ACCESS_TOKEN_STORAGE_KEY] || cachedAccessToken || null;
+          cachedRefreshToken =
+            res?.[REFRESH_TOKEN_STORAGE_KEY] || cachedRefreshToken || null;
+          resolve({
+            accessToken: cachedAccessToken,
+            refreshToken: cachedRefreshToken,
+          });
+        }
+      );
     });
   }
-  return Promise.resolve(cachedAccessToken);
+
+  cachedAccessToken =
+    cachedAccessToken || readLocalFallback(ACCESS_TOKEN_STORAGE_KEY);
+  cachedRefreshToken =
+    cachedRefreshToken || readLocalFallback(REFRESH_TOKEN_STORAGE_KEY);
+  return {
+    accessToken: cachedAccessToken,
+    refreshToken: cachedRefreshToken,
+  };
+}
+
+export async function getAuthTokens() {
+  return loadTokensFromStorage();
+}
+
+export async function setAuthTokens({ accessToken, refreshToken } = {}) {
+  const updates = {};
+  const removals = [];
+
+  if (accessToken !== undefined) {
+    cachedAccessToken = accessToken || null;
+    writeLocalFallback(ACCESS_TOKEN_STORAGE_KEY, cachedAccessToken);
+    if (cachedAccessToken) {
+      updates[ACCESS_TOKEN_STORAGE_KEY] = cachedAccessToken;
+    } else {
+      removals.push(ACCESS_TOKEN_STORAGE_KEY);
+    }
+  }
+
+  if (refreshToken !== undefined) {
+    cachedRefreshToken = refreshToken || null;
+    writeLocalFallback(REFRESH_TOKEN_STORAGE_KEY, cachedRefreshToken);
+    if (cachedRefreshToken) {
+      updates[REFRESH_TOKEN_STORAGE_KEY] = cachedRefreshToken;
+    } else {
+      removals.push(REFRESH_TOKEN_STORAGE_KEY);
+    }
+  }
+
+  if (typeof chrome !== "undefined" && chrome.storage?.local) {
+    await new Promise((resolve) => {
+      const done = () => resolve();
+      if (Object.keys(updates).length > 0 && removals.length > 0) {
+        chrome.storage.local.set(updates, () => {
+          chrome.storage.local.remove(removals, done);
+        });
+      } else if (Object.keys(updates).length > 0) {
+        chrome.storage.local.set(updates, done);
+      } else if (removals.length > 0) {
+        chrome.storage.local.remove(removals, done);
+      } else {
+        done();
+      }
+    });
+  }
 }
 
 export function setAuthAccessToken(token) {
-  cachedAccessToken = token || null;
-  if (typeof chrome !== "undefined" && chrome.storage?.local) {
-    if (cachedAccessToken) {
-      chrome.storage.local.set({ [ACCESS_TOKEN_STORAGE_KEY]: cachedAccessToken });
-    } else {
-      chrome.storage.local.remove([ACCESS_TOKEN_STORAGE_KEY]);
-    }
-  }
+  return setAuthTokens({ accessToken: token });
 }
 
-export function extractAndStoreAccessToken(response, body = null) {
+export async function extractAndStoreTokens(response, body = null) {
   const headerToken = response?.headers
     ?.get("Authorization")
     ?.replace(/^Bearer\s+/i, "")
     ?.trim();
-  const bodyToken =
-    body?.data?.accessToken || body?.accessToken || body?.data?.token || null;
-  const token = bodyToken || headerToken;
-  if (token) {
-    setAuthAccessToken(token);
+  const accessToken =
+    body?.data?.accessToken ||
+    body?.accessToken ||
+    body?.data?.token ||
+    headerToken ||
+    undefined;
+  const refreshToken =
+    body?.data?.refreshToken || body?.refreshToken || undefined;
+
+  if (accessToken !== undefined || refreshToken !== undefined) {
+    await setAuthTokens({ accessToken, refreshToken });
   }
-  return token;
+  return {
+    accessToken: accessToken || cachedAccessToken,
+    refreshToken: refreshToken || cachedRefreshToken,
+  };
+}
+
+export function extractAndStoreAccessToken(response, body = null) {
+  return extractAndStoreTokens(response, body);
+}
+
+export async function clearAuthTokens() {
+  await setAuthTokens({ accessToken: null, refreshToken: null });
 }
 
 export function clearAuthAccessToken() {
-  setAuthAccessToken(null);
+  return clearAuthTokens();
 }
 
-function buildHeaders(options = {}) {
+function shouldSendAuthHeader(urlString = "") {
+  return (
+    !urlString.includes(API_ENDPOINTS.AUTH.LOGIN) &&
+    !urlString.includes(API_ENDPOINTS.AUTH.REGISTER_REQUEST_OTP) &&
+    !urlString.includes(API_ENDPOINTS.AUTH.REGISTER_VERIFY_OTP) &&
+    !urlString.includes(API_ENDPOINTS.AUTH.FORGOT_PASSWORD_REQUEST_OTP) &&
+    !urlString.includes(API_ENDPOINTS.AUTH.FORGOT_PASSWORD_VERIFY_OTP) &&
+    !urlString.includes(API_ENDPOINTS.AUTH.RESET_PASSWORD) &&
+    !urlString.includes(API_ENDPOINTS.AUTH.REFRESH)
+  );
+}
+
+function buildHeaders(options = {}, urlString = "") {
   const isFormData =
     typeof FormData !== "undefined" && options.body instanceof FormData;
+  const includeBearer = cachedAccessToken && shouldSendAuthHeader(urlString);
 
   return {
     ...(isFormData ? {} : { "Content-Type": "application/json" }),
     ...(isNgrokHost() ? { "ngrok-skip-browser-warning": "true" } : {}),
-    ...(cachedAccessToken ? { Authorization: `Bearer ${cachedAccessToken}` } : {}),
+    ...(includeBearer ? { Authorization: `Bearer ${cachedAccessToken}` } : {}),
     ...(options.headers || {}),
   };
 }
@@ -226,20 +343,29 @@ const nativeFetch =
 
 async function refreshAccessToken() {
   if (!activeRefreshPromise) {
-    activeRefreshPromise = nativeFetch(getApiUrl(API_ENDPOINTS.AUTH.REFRESH), {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        ...(isNgrokHost() ? { "ngrok-skip-browser-warning": "true" } : {}),
-      },
-    })
-      .then(async (res) => {
-        if (res.status === 204) return true;
-        if (!res.ok) return false;
-        const body = await res.clone().json().catch(() => null);
-        extractAndStoreAccessToken(res, body);
-        return true;
-      })
+    activeRefreshPromise = (async () => {
+      const { refreshToken } = await loadTokensFromStorage();
+      if (!refreshToken) {
+        return false;
+      }
+
+      const res = await nativeFetch(getApiUrl(API_ENDPOINTS.AUTH.REFRESH), {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          ...(isNgrokHost() ? { "ngrok-skip-browser-warning": "true" } : {}),
+        },
+        body: JSON.stringify({ refreshToken }),
+      });
+
+      if (res.status === 204) return true;
+      if (!res.ok) return false;
+
+      const body = await res.clone().json().catch(() => null);
+      await extractAndStoreTokens(res, body);
+      return true;
+    })()
       .catch(() => false)
       .finally(() => {
         activeRefreshPromise = null;
@@ -258,6 +384,7 @@ async function isTokenErrorResponse(response) {
     const message = String(body?.error?.message || "").toLowerCase();
     return (
       message.includes("missing or invalid access token") ||
+      message.includes("missing or invalid accesstoken") ||
       message.includes("authentication token is invalid or missing")
     );
   } catch {
@@ -270,12 +397,17 @@ function shouldSkipRefresh(urlString) {
     !urlString.startsWith(API_HOST) ||
     urlString.includes(API_ENDPOINTS.AUTH.REFRESH) ||
     urlString.includes(API_ENDPOINTS.AUTH.LOGIN) ||
+    urlString.includes(API_ENDPOINTS.AUTH.REGISTER_REQUEST_OTP) ||
+    urlString.includes(API_ENDPOINTS.AUTH.REGISTER_VERIFY_OTP) ||
+    urlString.includes(API_ENDPOINTS.AUTH.FORGOT_PASSWORD_REQUEST_OTP) ||
+    urlString.includes(API_ENDPOINTS.AUTH.FORGOT_PASSWORD_VERIFY_OTP) ||
+    urlString.includes(API_ENDPOINTS.AUTH.RESET_PASSWORD) ||
     urlString.includes(API_ENDPOINTS.AUTH.LOGOUT)
   );
 }
 
 function notifySessionExpired() {
-  clearAuthAccessToken();
+  clearAuthTokens();
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("applyflow:session-expired"));
   }
@@ -291,20 +423,21 @@ export function installGlobalApiInterceptor() {
 
   if (typeof chrome !== "undefined" && chrome.storage?.local) {
     chrome.storage.local.set({ [API_HOST_STORAGE_KEY]: API_HOST });
-    loadCachedTokenFromStorage();
   }
+  loadTokensFromStorage();
 
   window.fetch = async (input, init = {}) => {
     const urlString = typeof input === "string" ? input : input?.url || "";
     const isApiCall = urlString.startsWith(API_HOST);
-    if (isApiCall && !cachedAccessToken) {
-      await loadCachedTokenFromStorage();
+    if (isApiCall && (!cachedAccessToken || !cachedRefreshToken)) {
+      await loadTokensFromStorage();
     }
 
+    const sendAuth = isApiCall && shouldSendAuthHeader(urlString);
     const mergedHeaders = isApiCall
       ? {
         ...(isNgrokHost() ? { "ngrok-skip-browser-warning": "true" } : {}),
-        ...(cachedAccessToken
+        ...(sendAuth && cachedAccessToken
           ? { Authorization: `Bearer ${cachedAccessToken}` }
           : {}),
         ...(init.headers || {}),
@@ -326,7 +459,7 @@ export function installGlobalApiInterceptor() {
         const retryHeaders = isApiCall
           ? {
             ...(isNgrokHost() ? { "ngrok-skip-browser-warning": "true" } : {}),
-            ...(cachedAccessToken
+            ...(sendAuth && cachedAccessToken
               ? { Authorization: `Bearer ${cachedAccessToken}` }
               : {}),
             ...(init.headers || {}),
@@ -354,9 +487,9 @@ export async function apiFetch(
   options = {},
   retryOnUnauthorized = true
 ) {
-  await loadCachedTokenFromStorage();
-  const headers = buildHeaders(options);
+  await loadTokensFromStorage();
   const url = getApiUrl(endpoint);
+  const headers = buildHeaders(options, url);
 
   if (interceptorInstalled && retryOnUnauthorized) {
     return window.fetch(url, {
@@ -378,7 +511,7 @@ export async function apiFetch(
       const retryResponse = await nativeFetch(url, {
         ...options,
         credentials: "include",
-        headers: buildHeaders(options),
+        headers: buildHeaders(options, url),
       });
       if (await isTokenErrorResponse(retryResponse)) {
         notifySessionExpired();

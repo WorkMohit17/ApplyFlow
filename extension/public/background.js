@@ -1,6 +1,7 @@
 const DEFAULT_API_HOST = "https://api.payingforapplyjobscredits.store";
 const API_HOST_STORAGE_KEY = "applyflow_api_host";
 const ACCESS_TOKEN_STORAGE_KEY = "applyflow_access_token";
+const REFRESH_TOKEN_STORAGE_KEY = "applyflow_refresh_token";
 const POPUP_STATE_KEY = "applyflow_popup_state";
 const CAPTURE_STATUS_KEY = "applyflow_capture_status";
 const SESSION_EXPIRED_KEY = "applyflow_session_expired";
@@ -24,6 +25,26 @@ async function getStoredAccessToken() {
     return stored?.[ACCESS_TOKEN_STORAGE_KEY] || null;
   } catch {
     return null;
+  }
+}
+
+async function getStoredRefreshToken() {
+  try {
+    const stored = await chrome.storage.local.get([REFRESH_TOKEN_STORAGE_KEY]);
+    return stored?.[REFRESH_TOKEN_STORAGE_KEY] || null;
+  } catch {
+    return null;
+  }
+}
+
+async function clearStoredTokens() {
+  try {
+    await chrome.storage.local.remove([
+      ACCESS_TOKEN_STORAGE_KEY,
+      REFRESH_TOKEN_STORAGE_KEY,
+    ]);
+  } catch {
+    // Ignore storage cleanup errors.
   }
 }
 
@@ -76,22 +97,38 @@ async function refreshAccessToken() {
   if (!activeRefreshPromise) {
     activeRefreshPromise = (async () => {
       const apiHost = await getApiHost();
+      const refreshToken = await getStoredRefreshToken();
+      if (!refreshToken) {
+        await clearStoredTokens();
+        return false;
+      }
+
       const res = await fetch(`${apiHost}/api/v1/auth/refresh`, {
         method: "POST",
         credentials: "include",
         headers: {
+          "Content-Type": "application/json",
           ...(isNgrokHost(apiHost) ? { "ngrok-skip-browser-warning": "true" } : {}),
         },
+        body: JSON.stringify({ refreshToken }),
       });
       if (res.status === 204) return true;
-      if (!res.ok) return false;
+      if (!res.ok) {
+        await clearStoredTokens();
+        return false;
+      }
       const body = await res.clone().json().catch(() => null);
-      const token =
+      const nextAccess =
         body?.data?.accessToken ||
         body?.accessToken ||
         res.headers?.get("Authorization")?.replace(/^Bearer\s+/i, "")?.trim();
-      if (token) {
-        await chrome.storage.local.set({ [ACCESS_TOKEN_STORAGE_KEY]: token });
+      const nextRefresh =
+        body?.data?.refreshToken || body?.refreshToken || null;
+      const updates = {};
+      if (nextAccess) updates[ACCESS_TOKEN_STORAGE_KEY] = nextAccess;
+      if (nextRefresh) updates[REFRESH_TOKEN_STORAGE_KEY] = nextRefresh;
+      if (Object.keys(updates).length > 0) {
+        await chrome.storage.local.set(updates);
       }
       return true;
     })()

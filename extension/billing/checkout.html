@@ -434,6 +434,8 @@
           );
           const prefillName = String(rawPayload.name || "").trim();
           const prefillEmail = String(rawPayload.email || "").trim();
+          let accessToken = String(rawPayload.accessToken || "").trim();
+          let refreshToken = String(rawPayload.refreshToken || "").trim();
 
           const isValid =
             Number.isInteger(orderId) &&
@@ -469,36 +471,74 @@
           let paymentFailedHandled = false;
           let autoSyncTimer = null;
 
+          function updateStoredTokens(nextAccess, nextRefresh) {
+            if (nextAccess) accessToken = nextAccess;
+            if (nextRefresh) refreshToken = nextRefresh;
+            try {
+              const current = readPayloadFromStorage() || rawPayload;
+              window.sessionStorage.setItem(
+                STORAGE_KEY,
+                JSON.stringify({
+                  ...current,
+                  ...(accessToken ? { accessToken } : {}),
+                  ...(refreshToken ? { refreshToken } : {}),
+                })
+              );
+            } catch {
+              // Ignore storage errors.
+            }
+          }
+
           async function apiRequestWithRefresh(url, init = {}) {
+            const buildReqHeaders = () => ({
+              "Content-Type": "application/json",
+              ...(accessToken ? { Authorization: "Bearer " + accessToken } : {}),
+              ...(init.headers || {}),
+            });
+
             const response = await fetch(url, {
               ...init,
               credentials: "include",
-              headers: {
-                "Content-Type": "application/json",
-                ...(init.headers || {}),
-              },
+              headers: buildReqHeaders(),
             });
 
-            if (response.status === 401) {
+            if (response.status === 401 && refreshToken) {
               const refreshRes = await fetch(apiBase + "/auth/refresh", {
                 method: "POST",
                 credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ refreshToken: refreshToken }),
               }).catch(() => null);
 
               if (refreshRes && (refreshRes.status === 204 || refreshRes.ok)) {
+                const refreshBody = await refreshRes
+                  .clone()
+                  .json()
+                  .catch(() => null);
+                const nextAccess =
+                  refreshBody?.data?.accessToken ||
+                  refreshBody?.accessToken ||
+                  refreshRes.headers
+                    ?.get("Authorization")
+                    ?.replace(/^Bearer\s+/i, "")
+                    ?.trim() ||
+                  "";
+                const nextRefresh =
+                  refreshBody?.data?.refreshToken ||
+                  refreshBody?.refreshToken ||
+                  "";
+                updateStoredTokens(nextAccess, nextRefresh);
+
                 return fetch(url, {
                   ...init,
                   credentials: "include",
-                  headers: {
-                    "Content-Type": "application/json",
-                    ...(init.headers || {}),
-                  },
+                  headers: buildReqHeaders(),
                 });
               }
             }
 
-          return response;
-        }
+            return response;
+          }
 
           function handleSettledOrder(order) {
             if (order?.status === "SUCCESS") {

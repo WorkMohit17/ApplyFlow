@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { getWalletBalance } from "../../api/billing.js";
-import { API_ENDPOINTS, apiFetch } from "../../config/api.js";
+import { API_ENDPOINTS, apiFetch, getAuthTokens } from "../../config/api.js";
 import { sanitizeUserError } from "../../utils/errorMessages.js";
 import MyProfileTab from "./MyProfileTab.jsx";
 import SettingsTab from "./SettingsTab.jsx";
@@ -149,7 +149,17 @@ export default function DashboardScreen({
   const handleLogout = async () => {
     setIsLoggingOut(true);
     try {
-      await apiFetch(API_ENDPOINTS.AUTH.LOGOUT, { method: "POST" }, false);
+      const { refreshToken } = await getAuthTokens();
+      await apiFetch(
+        API_ENDPOINTS.AUTH.LOGOUT,
+        {
+          method: "POST",
+          ...(refreshToken
+            ? { body: JSON.stringify({ refreshToken }) }
+            : {}),
+        },
+        false
+      );
     } catch {
       // Proceed with local logout even if server is unreachable.
     } finally {
