@@ -5,14 +5,19 @@ import { sanitizeUserError } from "../../utils/errorMessages.js";
 import MyProfileTab from "./MyProfileTab.jsx";
 import SettingsTab from "./SettingsTab.jsx";
 import SavedJobsTab from "./SavedJobsTab.jsx";
+import CapturedJobsTab from "./CapturedJobsTab.jsx";
 import JobDetailsTab from "./JobDetailsTab.jsx";
 import ApplicationsTab from "./ApplicationsTab.jsx";
 import ApplicationDetailsTab from "./ApplicationDetailsTab.jsx";
 import HomeTab from "./HomeTab.jsx";
 import PricingTab from "./PricingTab.jsx";
+import { scrollDashboardToTop } from "../../utils/scroll.js";
+
+const CAPTURE_STATUS_KEY = "applyflow_capture_status";
 
 const NAV_ITEMS = [
   { id: "home", label: "Home" },
+  { id: "captured", label: "Captured" },
   { id: "saved-jobs", label: "Saved Jobs" },
   { id: "applications", label: "Applications" },
   { id: "profile", label: "My Profile" },
@@ -35,12 +40,34 @@ export default function DashboardScreen({
   const [resumesError, setResumesError] = useState("");
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [selectedSavedJob, setSelectedSavedJob] = useState(null);
+  const [selectedCapturedJob, setSelectedCapturedJob] = useState(null);
   const [selectedApplicationId, setSelectedApplicationId] = useState(null);
   const [walletBalance, setWalletBalance] = useState(null);
   const [walletStatusCode, setWalletStatusCode] = useState(null);
   const [isSidebarLocked, setIsSidebarLocked] = useState(false);
   const [isProfileRefreshing, setIsProfileRefreshing] = useState(false);
   const [profileRefreshKey, setProfileRefreshKey] = useState(0);
+  const [captureNotice, setCaptureNotice] = useState(null);
+
+  useEffect(() => {
+    if (typeof chrome === "undefined" || !chrome.storage?.local) return undefined;
+
+    chrome.storage.local.get([CAPTURE_STATUS_KEY], (res) => {
+      const next = res?.[CAPTURE_STATUS_KEY];
+      if (next && next.extractionStatus) {
+        setCaptureNotice(next);
+      }
+    });
+
+    const handleStorage = (changes, area) => {
+      if (area !== "local" || !changes[CAPTURE_STATUS_KEY]) return;
+      const next = changes[CAPTURE_STATUS_KEY].newValue || null;
+      setCaptureNotice(next);
+    };
+
+    chrome.storage.onChanged.addListener(handleStorage);
+    return () => chrome.storage.onChanged.removeListener(handleStorage);
+  }, []);
 
   const loadWalletBalance = useCallback(async () => {
     if (!userProfile?.id) return null;
@@ -186,11 +213,50 @@ export default function DashboardScreen({
   const handleTabClick = (tabId) => {
     if (isSidebarLocked) return;
     setSelectedSavedJob(null);
+    setSelectedCapturedJob(null);
     setSelectedApplicationId(null);
+    if (tabId === "captured" && captureNotice?.extractionStatus === "COMPLETED") {
+      setCaptureNotice(null);
+      if (typeof chrome !== "undefined" && chrome.storage?.local) {
+        chrome.storage.local.remove([CAPTURE_STATUS_KEY]);
+      }
+    }
+    scrollDashboardToTop();
     onTabChange(tabId);
   };
 
   const renderContent = () => {
+    if (activeTab === "captured") {
+      if (selectedCapturedJob) {
+        return (
+          <JobDetailsTab
+            capturedJob={selectedCapturedJob}
+            userId={userProfile?.id}
+            resumes={resumes}
+            activeResume={activeResume}
+            onBack={() => setSelectedCapturedJob(null)}
+            onSaved={() => {
+              setSelectedCapturedJob(null);
+            }}
+            onDeleted={() => {
+              setSelectedCapturedJob((prev) =>
+                prev ? { ...prev, savedJobId: null, savedJobStatus: null } : prev
+              );
+            }}
+          />
+        );
+      }
+      return (
+        <CapturedJobsTab
+          userId={userProfile?.id}
+          onViewDetails={(item) => {
+            scrollDashboardToTop();
+            setSelectedCapturedJob(item);
+          }}
+        />
+      );
+    }
+
     if (activeTab === "saved-jobs") {
       if (selectedSavedJob) {
         return (
@@ -199,15 +265,24 @@ export default function DashboardScreen({
             userId={userProfile?.id}
             resumes={resumes}
             activeResume={activeResume}
-            onBack={() => setSelectedSavedJob(null)}
-            onDeleted={() => setSelectedSavedJob(null)}
+            onBack={() => {
+              scrollDashboardToTop();
+              setSelectedSavedJob(null);
+            }}
+            onDeleted={() => {
+              scrollDashboardToTop();
+              setSelectedSavedJob(null);
+            }}
           />
         );
       }
       return (
         <SavedJobsTab
           userId={userProfile?.id}
-          onViewDetails={(job) => setSelectedSavedJob(job)}
+          onViewDetails={(job) => {
+            scrollDashboardToTop();
+            setSelectedSavedJob(job);
+          }}
         />
       );
     }
@@ -218,15 +293,26 @@ export default function DashboardScreen({
           <ApplicationDetailsTab
             applicationId={selectedApplicationId}
             userId={userProfile?.id}
-            onBack={() => setSelectedApplicationId(null)}
-            onDeleted={() => setSelectedApplicationId(null)}
+            resumes={resumes}
+            onBack={() => {
+              scrollDashboardToTop();
+              setSelectedApplicationId(null);
+            }}
+            onDeleted={() => {
+              scrollDashboardToTop();
+              setSelectedApplicationId(null);
+            }}
           />
         );
       }
       return (
         <ApplicationsTab
           userId={userProfile?.id}
-          onViewApplication={(appId) => setSelectedApplicationId(appId)}
+          resumes={resumes}
+          onViewApplication={(appId) => {
+            scrollDashboardToTop();
+            setSelectedApplicationId(appId);
+          }}
         />
       );
     }
@@ -280,8 +366,8 @@ export default function DashboardScreen({
   };
 
   const contentViewKey = `${activeTab}:${
-    selectedSavedJob?.id || ""
-  }:${selectedApplicationId || ""}`;
+    selectedCapturedJob?.captureId || ""
+  }:${selectedSavedJob?.id || ""}:${selectedApplicationId || ""}`;
 
   return (
     <main
@@ -339,6 +425,50 @@ export default function DashboardScreen({
       </aside>
 
       <section className="dashboard-content">
+        {activeTab !== "captured" && captureNotice && (
+          <div className="dash-capture-toast" role="status">
+            <div className="dash-capture-toast-info">
+              <span className="dash-capture-toast-title">
+                {captureNotice.pageTitle || "Job Capture"}
+              </span>
+              <span className="dash-capture-toast-status">
+                {captureNotice.extractionStatus === "COMPLETED"
+                  ? "Ready to review in Captured"
+                  : captureNotice.extractionStatus === "FAILED" ||
+                    captureNotice.outOfCredits ||
+                    captureNotice.extractionStatus === "WAITING_FOR_CREDITS"
+                  ? sanitizeUserError(
+                      captureNotice.message,
+                      "Unable to capture this job.",
+                      "job"
+                    )
+                  : "Capturing job..."}
+              </span>
+            </div>
+            <div className="dash-capture-toast-actions">
+              <button
+                type="button"
+                className="btn-mini-view-status"
+                onClick={() => handleTabClick("captured")}
+              >
+                View Status
+              </button>
+              <button
+                type="button"
+                className="capture-banner-close"
+                aria-label="Dismiss capture notice"
+                onClick={() => {
+                  setCaptureNotice(null);
+                  if (typeof chrome !== "undefined" && chrome.storage?.local) {
+                    chrome.storage.local.remove([CAPTURE_STATUS_KEY]);
+                  }
+                }}
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        )}
         <div key={contentViewKey} className="dash-view-transition">
           {renderContent()}
         </div>

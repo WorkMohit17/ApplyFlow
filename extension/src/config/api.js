@@ -34,6 +34,7 @@ export const API_ENDPOINTS = {
     STATUS: (captureId) => `/api/v1/captures/${captureId}/status`,
   },
   JOBS: {
+    SAVE: (userId) => `/api/v1/jobs/saved?userId=${encodeURIComponent(userId)}`,
     SAVED: ({
       userId,
       status = "",
@@ -88,6 +89,14 @@ export const API_ENDPOINTS = {
     },
     DETAIL: (applicationId, userId) =>
       `/api/v1/applications/${applicationId}?userId=${encodeURIComponent(userId)}`,
+    UPDATE_STATUS: (applicationId, userId) =>
+      `/api/v1/applications/${applicationId}/status?userId=${encodeURIComponent(
+        userId
+      )}`,
+    UPDATE_RESUME: (applicationId, userId) =>
+      `/api/v1/applications/${applicationId}/resume?userId=${encodeURIComponent(
+        userId
+      )}`,
     DELETE: (applicationId, userId) =>
       `/api/v1/applications/${applicationId}?userId=${encodeURIComponent(userId)}`,
   },
@@ -191,22 +200,13 @@ function writeLocalFallback(key, value) {
 }
 
 async function loadTokensFromStorage() {
-  if (cachedAccessToken && cachedRefreshToken) {
-    return {
-      accessToken: cachedAccessToken,
-      refreshToken: cachedRefreshToken,
-    };
-  }
-
   if (typeof chrome !== "undefined" && chrome.storage?.local) {
     return new Promise((resolve) => {
       chrome.storage.local.get(
         [ACCESS_TOKEN_STORAGE_KEY, REFRESH_TOKEN_STORAGE_KEY],
         (res) => {
-          cachedAccessToken =
-            res?.[ACCESS_TOKEN_STORAGE_KEY] || cachedAccessToken || null;
-          cachedRefreshToken =
-            res?.[REFRESH_TOKEN_STORAGE_KEY] || cachedRefreshToken || null;
+          cachedAccessToken = res?.[ACCESS_TOKEN_STORAGE_KEY] || null;
+          cachedRefreshToken = res?.[REFRESH_TOKEN_STORAGE_KEY] || null;
           resolve({
             accessToken: cachedAccessToken,
             refreshToken: cachedRefreshToken,
@@ -336,6 +336,35 @@ function buildHeaders(options = {}, urlString = "") {
   };
 }
 
+function stripAuthorizationHeader(headersInit) {
+  if (!headersInit) return {};
+  if (typeof Headers !== "undefined" && headersInit instanceof Headers) {
+    const out = {};
+    headersInit.forEach((value, key) => {
+      if (key.toLowerCase() !== "authorization") {
+        out[key] = value;
+      }
+    });
+    return out;
+  }
+  if (Array.isArray(headersInit)) {
+    const out = {};
+    headersInit.forEach(([key, value]) => {
+      if (String(key).toLowerCase() !== "authorization") {
+        out[key] = value;
+      }
+    });
+    return out;
+  }
+  const out = {};
+  Object.entries(headersInit).forEach(([key, value]) => {
+    if (key.toLowerCase() !== "authorization") {
+      out[key] = value;
+    }
+  });
+  return out;
+}
+
 let activeRefreshPromise = null;
 let interceptorInstalled = false;
 const nativeFetch =
@@ -346,7 +375,7 @@ async function refreshAccessToken() {
     activeRefreshPromise = (async () => {
       const { refreshToken } = await loadTokensFromStorage();
       if (!refreshToken) {
-        return false;
+        return { ok: false, invalid: true };
       }
 
       const res = await nativeFetch(getApiUrl(API_ENDPOINTS.AUTH.REFRESH), {
@@ -359,14 +388,22 @@ async function refreshAccessToken() {
         body: JSON.stringify({ refreshToken }),
       });
 
-      if (res.status === 204) return true;
-      if (!res.ok) return false;
+      if (res.status === 204) return { ok: true, invalid: false };
+      if (!res.ok) {
+        return {
+          ok: false,
+          invalid: res.status === 401 || res.status === 403,
+        };
+      }
 
       const body = await res.clone().json().catch(() => null);
-      await extractAndStoreTokens(res, body);
-      return true;
+      const stored = await extractAndStoreTokens(res, body);
+      if (!stored?.accessToken) {
+        return { ok: false, invalid: false };
+      }
+      return { ok: true, invalid: false };
     })()
-      .catch(() => false)
+      .catch(() => ({ ok: false, invalid: false }))
       .finally(() => {
         activeRefreshPromise = null;
       });
@@ -423,25 +460,36 @@ export function installGlobalApiInterceptor() {
 
   if (typeof chrome !== "undefined" && chrome.storage?.local) {
     chrome.storage.local.set({ [API_HOST_STORAGE_KEY]: API_HOST });
+    chrome.storage.onChanged?.addListener((changes, area) => {
+      if (area !== "local") return;
+      if (changes[ACCESS_TOKEN_STORAGE_KEY]) {
+        cachedAccessToken =
+          changes[ACCESS_TOKEN_STORAGE_KEY].newValue || null;
+      }
+      if (changes[REFRESH_TOKEN_STORAGE_KEY]) {
+        cachedRefreshToken =
+          changes[REFRESH_TOKEN_STORAGE_KEY].newValue || null;
+      }
+    });
   }
   loadTokensFromStorage();
 
   window.fetch = async (input, init = {}) => {
     const urlString = typeof input === "string" ? input : input?.url || "";
     const isApiCall = urlString.startsWith(API_HOST);
-    if (isApiCall && (!cachedAccessToken || !cachedRefreshToken)) {
+    if (isApiCall) {
       await loadTokensFromStorage();
     }
 
     const sendAuth = isApiCall && shouldSendAuthHeader(urlString);
     const mergedHeaders = isApiCall
       ? {
-        ...(isNgrokHost() ? { "ngrok-skip-browser-warning": "true" } : {}),
-        ...(sendAuth && cachedAccessToken
-          ? { Authorization: `Bearer ${cachedAccessToken}` }
-          : {}),
-        ...(init.headers || {}),
-      }
+          ...(isNgrokHost() ? { "ngrok-skip-browser-warning": "true" } : {}),
+          ...stripAuthorizationHeader(init.headers),
+          ...(sendAuth && cachedAccessToken
+            ? { Authorization: `Bearer ${cachedAccessToken}` }
+            : {}),
+        }
       : init.headers;
 
     const requestInit = isApiCall
@@ -454,16 +502,16 @@ export function installGlobalApiInterceptor() {
       !shouldSkipRefresh(urlString) &&
       (await isTokenErrorResponse(response))
     ) {
-      const refreshed = await refreshAccessToken();
-      if (refreshed) {
+      const refreshResult = await refreshAccessToken();
+      if (refreshResult.ok) {
         const retryHeaders = isApiCall
           ? {
-            ...(isNgrokHost() ? { "ngrok-skip-browser-warning": "true" } : {}),
-            ...(sendAuth && cachedAccessToken
-              ? { Authorization: `Bearer ${cachedAccessToken}` }
-              : {}),
-            ...(init.headers || {}),
-          }
+              ...(isNgrokHost() ? { "ngrok-skip-browser-warning": "true" } : {}),
+              ...stripAuthorizationHeader(init.headers),
+              ...(sendAuth && cachedAccessToken
+                ? { Authorization: `Bearer ${cachedAccessToken}` }
+                : {}),
+            }
           : init.headers;
         const retryResponse = await nativeFetch(input, {
           ...requestInit,
@@ -475,7 +523,9 @@ export function installGlobalApiInterceptor() {
         return retryResponse;
       }
 
-      notifySessionExpired();
+      if (refreshResult.invalid) {
+        notifySessionExpired();
+      }
     }
 
     return response;
@@ -506,8 +556,8 @@ export async function apiFetch(
   });
 
   if (retryOnUnauthorized && (await isTokenErrorResponse(response))) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) {
+    const refreshResult = await refreshAccessToken();
+    if (refreshResult.ok) {
       const retryResponse = await nativeFetch(url, {
         ...options,
         credentials: "include",
@@ -519,7 +569,9 @@ export async function apiFetch(
       return retryResponse;
     }
 
-    notifySessionExpired();
+    if (refreshResult.invalid) {
+      notifySessionExpired();
+    }
   }
 
   return response;

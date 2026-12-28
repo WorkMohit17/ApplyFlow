@@ -15,9 +15,12 @@ import {
   refreshSessionToken,
 } from "./config/api.js";
 import { loadPopupState, savePopupState } from "./utils/storage.js";
+import { sanitizeUserError } from "./utils/errorMessages.js";
 
 const FIVE_MINUTES_MS = 5 * 60 * 1000;
 const SESSION_EXPIRED_KEY = "applyflow_session_expired";
+const CAPTURE_MINI_POPUP_KEY = "applyflow_capture_mini_popup";
+const CAPTURE_STATUS_KEY = "applyflow_capture_status";
 
 export default function App() {
   const [isHydrated, setIsHydrated] = useState(false);
@@ -30,21 +33,22 @@ export default function App() {
   const [otpMeta, setOtpMeta] = useState(null);
   const [forgotEmail, setForgotEmail] = useState("");
   const [resetToken, setResetToken] = useState("");
-  const [rememberedEmail, setRememberedEmail] = useState("");
-  const [rememberMe, setRememberMe] = useState(false);
   const [userProfile, setUserProfile] = useState(null);
   const [resumeMeta, setResumeMeta] = useState(null);
   const [dashboardTab, setDashboardTab] = useState("home");
   const [activeResumeId, setActiveResumeId] = useState(null);
   const [theme, setTheme] = useState("light");
   const [isSessionExpired, setIsSessionExpired] = useState(false);
+  const [isCaptureMiniMode, setIsCaptureMiniMode] = useState(false);
+  const [miniCaptureStatus, setMiniCaptureStatus] = useState(null);
   const fetchingUserRef = useRef(false);
 
   const isDashboardThemeAllowed =
     screen === "dashboard" ||
     screen === "authenticated" ||
     screen === "upload-resume" ||
-    screen === "resume-status";
+    screen === "resume-status" ||
+    isCaptureMiniMode;
 
   useEffect(() => {
     document.documentElement.setAttribute(
@@ -69,10 +73,6 @@ export default function App() {
         if (saved.otpMeta) setOtpMeta(saved.otpMeta);
         if (saved.forgotEmail) setForgotEmail(saved.forgotEmail);
         if (saved.resetToken) setResetToken(saved.resetToken);
-        if (saved.rememberedEmail) setRememberedEmail(saved.rememberedEmail);
-        if (typeof saved.rememberMe === "boolean") {
-          setRememberMe(saved.rememberMe);
-        }
         if (saved.userProfile) setUserProfile(saved.userProfile);
         if (saved.resumeMeta) setResumeMeta(saved.resumeMeta);
         if (saved.dashboardTab) setDashboardTab(saved.dashboardTab);
@@ -99,8 +99,6 @@ export default function App() {
       otpMeta,
       forgotEmail,
       resetToken,
-      rememberedEmail,
-      rememberMe,
       userProfile,
       resumeMeta,
       dashboardTab,
@@ -115,8 +113,6 @@ export default function App() {
     otpMeta,
     forgotEmail,
     resetToken,
-    rememberedEmail,
-    rememberMe,
     userProfile,
     resumeMeta,
     dashboardTab,
@@ -181,6 +177,52 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (typeof chrome === "undefined" || !chrome.storage?.local) return undefined;
+
+    const activateMiniIfFresh = (miniData, statusData) => {
+      if (!miniData?.triggeredAt) return;
+      const age = Date.now() - Number(miniData.triggeredAt);
+      chrome.storage.local.remove([CAPTURE_MINI_POPUP_KEY]);
+      if (age >= 0 && age < 15000) {
+        setMiniCaptureStatus(
+          statusData || {
+            pageTitle: miniData.pageTitle || "Captured Job",
+            extractionStatus: "RECEIVED",
+            message: "Capturing job to ApplyJobs...",
+          }
+        );
+        setIsCaptureMiniMode(true);
+      }
+    };
+
+    chrome.storage.local.get(
+      [CAPTURE_MINI_POPUP_KEY, CAPTURE_STATUS_KEY],
+      (res) => {
+        activateMiniIfFresh(
+          res?.[CAPTURE_MINI_POPUP_KEY],
+          res?.[CAPTURE_STATUS_KEY]
+        );
+      }
+    );
+
+    const handleMiniStorage = (changes, area) => {
+      if (area !== "local") return;
+      if (changes[CAPTURE_STATUS_KEY]) {
+        setMiniCaptureStatus(changes[CAPTURE_STATUS_KEY].newValue || null);
+      }
+      if (changes[CAPTURE_MINI_POPUP_KEY]?.newValue) {
+        activateMiniIfFresh(
+          changes[CAPTURE_MINI_POPUP_KEY].newValue,
+          changes[CAPTURE_STATUS_KEY]?.newValue
+        );
+      }
+    };
+
+    chrome.storage.onChanged.addListener(handleMiniStorage);
+    return () => chrome.storage.onChanged.removeListener(handleMiniStorage);
+  }, []);
+
+  useEffect(() => {
     const isAuthedScreen =
       screen === "dashboard" ||
       screen === "authenticated" ||
@@ -190,8 +232,8 @@ export default function App() {
     if (!isHydrated || !isAuthedScreen || isSessionExpired) return undefined;
 
     const timer = window.setInterval(async () => {
-      const ok = await refreshSessionToken();
-      if (!ok) {
+      const res = await refreshSessionToken();
+      if (!res?.ok && res?.invalid) {
         setIsSessionExpired(true);
       }
     }, FIVE_MINUTES_MS);
@@ -205,7 +247,7 @@ export default function App() {
       (screen === "authenticated" || screen === "dashboard") &&
       !userProfile?.id
     ) {
-      fetchCurrentUser(userProfile?.email || signupData.email || rememberedEmail);
+      fetchCurrentUser(userProfile?.email || signupData.email || "");
     }
   }, [isHydrated, screen]);
 
@@ -263,6 +305,100 @@ export default function App() {
   const renderActiveScreen = () => {
     if (!isHydrated) {
       return <main className="popup popup--auth" aria-busy="true" />;
+    }
+
+    if (isCaptureMiniMode && userProfile?.id && !isSessionExpired) {
+      const status = miniCaptureStatus?.extractionStatus || "RECEIVED";
+      const isProcessing =
+        status === "RECEIVED" ||
+        status === "PENDING" ||
+        status === "PROCESSING";
+      const isOutOfCredits =
+        Boolean(miniCaptureStatus?.outOfCredits) ||
+        status === "WAITING_FOR_CREDITS";
+      const isFailed = status === "FAILED" || isOutOfCredits;
+      const statusLabel = isProcessing
+        ? "Capturing..."
+        : status === "COMPLETED"
+        ? "Ready"
+        : isOutOfCredits
+        ? "Out of Credits"
+        : "Notice";
+
+      return (
+        <main className="capture-mini-popup">
+          <div className="capture-mini-head">
+            <div className="brand-lockup">
+              <img
+                src="assets/logo.png"
+                alt="ApplyJobs logo"
+                className="brand-logo"
+                width="22"
+                height="22"
+              />
+              <span className="brand-name">ApplyJobs</span>
+            </div>
+            <span
+              className={`capture-mini-badge ${
+                isFailed
+                  ? "capture-mini-badge--error"
+                  : status === "COMPLETED"
+                  ? "capture-mini-badge--success"
+                  : "capture-mini-badge--pending"
+              }`}
+            >
+              {statusLabel}
+            </span>
+          </div>
+
+          <p className="capture-mini-title">
+            {miniCaptureStatus?.pageTitle || "Capturing job..."}
+          </p>
+
+          {isProcessing ? (
+            <div className="capture-mini-progress">
+              <div
+                className="af-color-strip-loader"
+                aria-label="Capturing job"
+              />
+              <span className="capture-mini-sub">
+                Saving job to your Captured tab...
+              </span>
+            </div>
+          ) : (
+            <p className="capture-mini-sub">
+              {status === "COMPLETED"
+                ? "Job ready to review in the Captured tab."
+                : sanitizeUserError(
+                    miniCaptureStatus?.message,
+                    "Unable to capture this job. Please try again.",
+                    "job"
+                  )}
+            </p>
+          )}
+
+          <div className="capture-mini-actions">
+            <button
+              type="button"
+              className="btn-mini-view-status"
+              onClick={() => {
+                setIsCaptureMiniMode(false);
+                setDashboardTab("captured");
+                setScreen("dashboard");
+              }}
+            >
+              View Status
+            </button>
+            <button
+              type="button"
+              className="btn-mini-dismiss"
+              onClick={() => window.close()}
+            >
+              Close
+            </button>
+          </div>
+        </main>
+      );
     }
 
     if (screen === "signup") {
@@ -342,15 +478,9 @@ export default function App() {
     if (screen === "login") {
       return (
         <LoginScreen
-          initialEmail={rememberMe ? rememberedEmail : ""}
-          initialRememberMe={rememberMe}
           onBack={() => setScreen("get-started")}
           onCreateAccount={() => setScreen("signup")}
-          onLoginSuccess={({ email, rememberMe: nextRemember }) => {
-            setRememberMe(nextRemember);
-            setRememberedEmail(nextRemember ? email : "");
-            handleAuthSuccess(email);
-          }}
+          onLoginSuccess={({ email }) => handleAuthSuccess(email)}
           onForgotPasswordNeedEmail={(typedEmail) => {
             setForgotEmail(typedEmail);
             setScreen("forgot-email");
@@ -440,13 +570,6 @@ export default function App() {
           >
             Open Dashboard
           </button>
-          <button
-            type="button"
-            className="btn-secondary-outline"
-            onClick={handleSignOut}
-          >
-            Sign Out
-          </button>
         </main>
       );
     }
@@ -520,6 +643,28 @@ export default function App() {
             >
               Sign in
             </a>
+          </p>
+
+          <p className="terms-text welcome-terms-text">
+            By continuing, you agree to our{" "}
+            <a
+              href="https://applyflow-site.vercel.app/terms.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-link"
+            >
+              Terms of Service
+            </a>{" "}
+            and{" "}
+            <a
+              href="https://applyflow-site.vercel.app/privacy.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-link"
+            >
+              Privacy Policy
+            </a>
+            .
           </p>
         </section>
       </main>

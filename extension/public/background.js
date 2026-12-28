@@ -4,8 +4,9 @@ const ACCESS_TOKEN_STORAGE_KEY = "applyflow_access_token";
 const REFRESH_TOKEN_STORAGE_KEY = "applyflow_refresh_token";
 const POPUP_STATE_KEY = "applyflow_popup_state";
 const CAPTURE_STATUS_KEY = "applyflow_capture_status";
+const CAPTURED_JOBS_KEY = "applyflow_captured_jobs";
+const CAPTURE_MINI_POPUP_KEY = "applyflow_capture_mini_popup";
 const SESSION_EXPIRED_KEY = "applyflow_session_expired";
-const REFRESH_ALARM_NAME = "applyflow-token-refresh";
 
 async function getApiHost() {
   try {
@@ -52,13 +53,7 @@ function isNgrokHost(host) {
   return String(host || "").toLowerCase().includes("ngrok");
 }
 
-function ensureRefreshAlarm() {
-  if (!chrome.alarms) return;
-  chrome.alarms.create(REFRESH_ALARM_NAME, { periodInMinutes: 5 });
-}
-
 chrome.runtime.onInstalled.addListener(() => {
-  ensureRefreshAlarm();
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: "save-to-applyflow",
@@ -66,29 +61,6 @@ chrome.runtime.onInstalled.addListener(() => {
       contexts: ["page", "link", "selection"],
     });
   });
-});
-
-chrome.runtime.onStartup?.addListener(() => {
-  ensureRefreshAlarm();
-});
-
-chrome.alarms?.onAlarm.addListener(async (alarm) => {
-  if (alarm.name !== REFRESH_ALARM_NAME) return;
-  const stored = await chrome.storage.local.get([POPUP_STATE_KEY]);
-  const state = stored?.[POPUP_STATE_KEY];
-  const isLoggedIn =
-    Boolean(state?.userProfile?.id) ||
-    state?.screen === "dashboard" ||
-    state?.screen === "upload-resume" ||
-    state?.screen === "resume-status";
-
-  if (!isLoggedIn) return;
-  const ok = await refreshAccessToken();
-  if (!ok) {
-    chrome.storage.local.set({ [SESSION_EXPIRED_KEY]: true });
-  } else {
-    chrome.storage.local.remove([SESSION_EXPIRED_KEY]);
-  }
 });
 
 let activeRefreshPromise = null;
@@ -100,7 +72,7 @@ async function refreshAccessToken() {
       const refreshToken = await getStoredRefreshToken();
       if (!refreshToken) {
         await clearStoredTokens();
-        return false;
+        return { ok: false, invalid: true };
       }
 
       const res = await fetch(`${apiHost}/api/v1/auth/refresh`, {
@@ -112,10 +84,13 @@ async function refreshAccessToken() {
         },
         body: JSON.stringify({ refreshToken }),
       });
-      if (res.status === 204) return true;
+      if (res.status === 204) return { ok: true, invalid: false };
       if (!res.ok) {
-        await clearStoredTokens();
-        return false;
+        const invalid = res.status === 401 || res.status === 403;
+        if (invalid) {
+          await clearStoredTokens();
+        }
+        return { ok: false, invalid };
       }
       const body = await res.clone().json().catch(() => null);
       const nextAccess =
@@ -130,9 +105,9 @@ async function refreshAccessToken() {
       if (Object.keys(updates).length > 0) {
         await chrome.storage.local.set(updates);
       }
-      return true;
+      return { ok: Boolean(nextAccess), invalid: false };
     })()
-      .catch(() => false)
+      .catch(() => ({ ok: false, invalid: false }))
       .finally(() => {
         activeRefreshPromise = null;
       });
@@ -176,8 +151,8 @@ async function fetchWithRefresh(url, options = {}) {
   });
 
   if (await isTokenErrorResponse(response)) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) {
+    const refreshResult = await refreshAccessToken();
+    if (refreshResult.ok) {
       const retryResponse = await fetch(url, {
         ...options,
         credentials: "include",
@@ -189,7 +164,9 @@ async function fetchWithRefresh(url, options = {}) {
       return retryResponse;
     }
 
-    chrome.storage.local.set({ [SESSION_EXPIRED_KEY]: true });
+    if (refreshResult.invalid) {
+      chrome.storage.local.set({ [SESSION_EXPIRED_KEY]: true });
+    }
   }
 
   return response;
@@ -225,7 +202,43 @@ function saveCaptureState(state) {
   chrome.storage.local.set({ [CAPTURE_STATUS_KEY]: state });
 }
 
-async function pollCaptureStatus(captureId, pageTitle) {
+async function upsertCapturedJob(entry) {
+  if (!entry?.captureId) return;
+  try {
+    const stored = await chrome.storage.local.get([CAPTURED_JOBS_KEY]);
+    const list = Array.isArray(stored?.[CAPTURED_JOBS_KEY])
+      ? stored[CAPTURED_JOBS_KEY]
+      : [];
+    const idx = list.findIndex(
+      (item) => String(item.captureId) === String(entry.captureId)
+    );
+    const updated =
+      idx >= 0
+        ? list.map((item, i) => (i === idx ? { ...item, ...entry } : item))
+        : [entry, ...list].slice(0, 50);
+    await chrome.storage.local.set({ [CAPTURED_JOBS_KEY]: updated });
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+async function removeCapturedJob(captureId) {
+  if (!captureId) return;
+  try {
+    const stored = await chrome.storage.local.get([CAPTURED_JOBS_KEY]);
+    const list = Array.isArray(stored?.[CAPTURED_JOBS_KEY])
+      ? stored[CAPTURED_JOBS_KEY]
+      : [];
+    const filtered = list.filter(
+      (item) => String(item.captureId) !== String(captureId)
+    );
+    await chrome.storage.local.set({ [CAPTURED_JOBS_KEY]: filtered });
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+async function pollCaptureStatus(captureId, pageTitle, userId, pageUrl) {
   const apiHost = await getApiHost();
   const terminalStatuses = new Set([
     "COMPLETED",
@@ -242,6 +255,7 @@ async function pollCaptureStatus(captureId, pageTitle) {
       const body = await res.json().catch(() => null);
 
       if (!res.ok || !body?.data) {
+        await removeCapturedJob(captureId);
         saveCaptureState({
           captureId,
           pageTitle,
@@ -256,6 +270,20 @@ async function pollCaptureStatus(captureId, pageTitle) {
       const data = body.data;
       const status = data.extractionStatus || "PENDING";
       const isOutOfCredits = status === "WAITING_FOR_CREDITS";
+
+      if (status === "FAILED" || isOutOfCredits) {
+        await removeCapturedJob(captureId);
+      } else {
+        await upsertCapturedJob({
+          captureId,
+          userId,
+          jobPostingId: data.jobPostingId ?? null,
+          pageTitle,
+          pageUrl,
+          extractionStatus: status,
+          updatedAt: data.updatedAt || new Date().toISOString(),
+        });
+      }
 
       saveCaptureState({
         captureId,
@@ -288,11 +316,12 @@ async function pollCaptureStatus(captureId, pageTitle) {
 
       if (terminalStatuses.has(status)) return;
     } catch {
+      await removeCapturedJob(captureId);
       saveCaptureState({
         captureId,
         pageTitle,
         extractionStatus: "FAILED",
-        message: "Unable to connect while checking saved job status.",
+        message: "Unable to connect while checking captured job status.",
         updatedAt: new Date().toISOString(),
       });
       setBadge("ERR", "#DC2626");
@@ -305,6 +334,32 @@ async function pollCaptureStatus(captureId, pageTitle) {
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== "save-to-applyflow" || !tab?.id) return;
+
+  const initialTitle = tab.title || "Saved Job";
+  chrome.storage.local.set({
+    [CAPTURE_MINI_POPUP_KEY]: {
+      triggeredAt: Date.now(),
+      pageTitle: initialTitle,
+    },
+  });
+  saveCaptureState({
+    pageTitle: initialTitle,
+    extractionStatus: "RECEIVED",
+    message: "Capturing job to ApplyJobs...",
+    updatedAt: new Date().toISOString(),
+  });
+
+  if (chrome.action?.openPopup) {
+    try {
+      Promise.resolve(
+        tab.windowId != null
+          ? chrome.action.openPopup({ windowId: tab.windowId })
+          : chrome.action.openPopup()
+      ).catch(() => {});
+    } catch {
+      // Ignore if programmatic popup open is unavailable.
+    }
+  }
 
   const stored = await chrome.storage.local.get([POPUP_STATE_KEY]);
   const userId = stored?.[POPUP_STATE_KEY]?.userProfile?.id;
@@ -330,11 +385,75 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   try {
     const results = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
-      func: () => ({
-        pageUrl: window.location.href,
-        pageTitle: document.title,
-        rawText: document.body ? document.body.innerText : "",
-      }),
+      func: async () => {
+        const EXPAND_RE =
+          /^(?:\.\.\.|…)?\s*(?:show|see|read|view)\s+(?:more|all|full(?:\s+job)?\s+description)|^(?:more\s+details|show\s+full\s+description)$/i;
+        const BLOCK_RE =
+          /\b(?:apply|login|sign\s*in|sign\s*up|register|share|save|jobs?|similar|related|reviews?|salaries|company|cookie|privacy|terms)\b/i;
+
+        const clicked = new WeakSet();
+        const isVisible = (el) => {
+          if (!el || !el.isConnected) return false;
+          const style = window.getComputedStyle(el);
+          if (
+            style.display === "none" ||
+            style.visibility === "hidden" ||
+            Number(style.opacity) === 0
+          ) {
+            return false;
+          }
+          const rect = el.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        };
+
+        const clickSafeExpandButtons = () => {
+          let count = 0;
+          const candidates = document.querySelectorAll(
+            'button, [role="button"], a'
+          );
+          for (const el of candidates) {
+            if (clicked.has(el)) continue;
+            if (el.closest("header, nav, footer")) continue;
+            if (el.tagName === "A") {
+              const href = (el.getAttribute("href") || "").trim();
+              if (href && href !== "#" && !href.startsWith("javascript:")) {
+                continue;
+              }
+            }
+            const expanded = el.getAttribute("aria-expanded");
+            if (expanded === "true") continue;
+
+            const text = (el.innerText || el.textContent || "")
+              .replace(/\s+/g, " ")
+              .trim();
+            if (!text || text.length > 40) continue;
+            if (BLOCK_RE.test(text) || !EXPAND_RE.test(text)) continue;
+            if (!isVisible(el)) continue;
+
+            clicked.add(el);
+            try {
+              el.click();
+              count += 1;
+            } catch {
+              // Ignore click errors on transient nodes.
+            }
+            if (count >= 10) break;
+          }
+          return count;
+        };
+
+        for (let pass = 0; pass < 2; pass += 1) {
+          const clickedCount = clickSafeExpandButtons();
+          if (clickedCount === 0) break;
+          await new Promise((resolve) => setTimeout(resolve, 320));
+        }
+
+        return {
+          pageUrl: window.location.href,
+          pageTitle: document.title,
+          rawText: document.body ? document.body.innerText : "",
+        };
+      },
     });
     if (results?.[0]?.result) {
       extracted = results[0].result;
@@ -363,7 +482,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
           pageTitle: extracted.pageTitle,
           rawText: extracted.rawText,
           idempotencyKey,
-          saveJob: true,
+          saveJob: false,
         }),
       }
     );
@@ -391,7 +510,23 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
       return;
     }
 
-    await pollCaptureStatus(captureId, extracted.pageTitle);
+    await upsertCapturedJob({
+      captureId,
+      userId,
+      jobPostingId: body.data.jobPostingId ?? null,
+      pageTitle: extracted.pageTitle,
+      pageUrl: extracted.pageUrl,
+      extractionStatus: body.data.extractionStatus || "RECEIVED",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+
+    await pollCaptureStatus(
+      captureId,
+      extracted.pageTitle,
+      userId,
+      extracted.pageUrl
+    );
   } catch {
     saveCaptureState({
       pageTitle: extracted.pageTitle,

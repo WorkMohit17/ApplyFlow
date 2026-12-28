@@ -51,7 +51,7 @@ public class RechargePackageDataInitializer implements ApplicationRunner {
                         "500 one-time credits that do not expire",
                         500,
                         0,
-                        new BigDecimal("99.00"),
+                        new BigDecimal("19.00"),
                         true,
                         true,
                         1
@@ -63,7 +63,7 @@ public class RechargePackageDataInitializer implements ApplicationRunner {
                         "1,500 one-time credits that do not expire",
                         1500,
                         0,
-                        new BigDecimal("249.00"),
+                        new BigDecimal("49.00"),
                         false,
                         true,
                         2

@@ -9,7 +9,6 @@ import { EMAIL_REGEX } from "../utils/validation.js";
 
 export default function LoginScreen({
   initialEmail = "",
-  initialRememberMe = false,
   onBack,
   onCreateAccount,
   onLoginSuccess,
@@ -18,7 +17,6 @@ export default function LoginScreen({
 }) {
   const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState("");
-  const [rememberMe, setRememberMe] = useState(initialRememberMe);
   const [showPassword, setShowPassword] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
   const [apiError, setApiError] = useState("");
@@ -54,7 +52,7 @@ export default function LoginScreen({
 
       if (response.status === 204) {
         await extractAndStoreTokens(response, null);
-        onLoginSuccess({ email: trimmedEmail, rememberMe });
+        onLoginSuccess({ email: trimmedEmail });
         return;
       }
 
@@ -70,7 +68,7 @@ export default function LoginScreen({
         }
         const body = await response.json().catch(() => null);
         await extractAndStoreTokens(response, body);
-        onLoginSuccess({ email: trimmedEmail, rememberMe });
+        onLoginSuccess({ email: trimmedEmail });
         return;
       }
 
@@ -315,16 +313,6 @@ export default function LoginScreen({
         </div>
 
         <div className="login-options-row">
-          <label className="remember-label">
-            <input
-              type="checkbox"
-              className="remember-checkbox"
-              checked={rememberMe}
-              onChange={(e) => setRememberMe(e.target.checked)}
-            />
-            <span>Remember me</span>
-          </label>
-
           <button
             type="button"
             className="inline-link inline-link-btn forgot-link"

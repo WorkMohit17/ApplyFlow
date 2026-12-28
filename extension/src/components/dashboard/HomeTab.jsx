@@ -64,18 +64,12 @@ export default function HomeTab({
       setErrorMsg("");
 
       try {
-        const [dashRes, walletRes, summaryRes] = await Promise.all([
+        const [dashRes, walletRes] = await Promise.all([
           apiFetch(API_ENDPOINTS.ANALYTICS.DASHBOARD(userId), { method: "GET" }),
           apiFetch(API_ENDPOINTS.BILLING.BALANCE, { method: "GET" }),
-          apiFetch(API_ENDPOINTS.ANALYTICS.SUMMARY(userId), {
-            method: "GET",
-          }).catch(() => null),
         ]);
         const dashBody = await dashRes.json().catch(() => null);
         const walletBody = await walletRes.json().catch(() => null);
-        const summaryBody = summaryRes
-          ? await summaryRes.json().catch(() => null)
-          : null;
 
         if (!dashRes.ok) {
           setErrorMsg(
@@ -88,12 +82,7 @@ export default function HomeTab({
         }
 
         const dashData = dashBody?.data || {};
-        const mergedSummary =
-          summaryRes?.ok && summaryBody?.data
-            ? { ...(dashData.summary || {}), ...summaryBody.data }
-            : dashData.summary || {};
-
-        setDashboard({ ...dashData, summary: mergedSummary });
+        setDashboard(dashData);
         setAllActivities([]);
 
         if (walletRes.ok && walletBody?.data) {
@@ -259,7 +248,6 @@ export default function HomeTab({
     );
   }
 
-  const summary = dashboard?.summary || {};
   const companies = searchedCompanies ?? dashboard?.topCompanies ?? [];
   const locations = searchedLocations ?? dashboard?.topLocations ?? [];
   const requestedSkills = dashboard?.topRequestedSkills || [];
@@ -273,85 +261,79 @@ export default function HomeTab({
 
   return (
     <div className="home-panel">
-      <div className="settings-head">
-        <div>
-          <h2 className="dash-page-title">
-            {userName ? `Welcome, ${userName.split(" ")[0]}` : "Dashboard"}
-          </h2>
-          <p className="dash-page-sub">
-            Your job search activity and market insights at a glance.
-          </p>
+      <section className="home-welcome-card">
+        <div className="home-welcome-top">
+          <div className="home-welcome-copy">
+            <h2 className="dash-page-title">
+              {userName
+                ? `Welcome, ${userName.split(" ")[0]}`
+                : "Welcome to ApplyJobs"}
+            </h2>
+            <p className="dash-page-sub">
+              Explore top hiring companies, locations, and requested skills from
+              your saved jobs.
+            </p>
+          </div>
+
+          <div className="home-head-actions">
+            <button
+              type="button"
+              className="btn-view-resume"
+              onClick={() => loadDashboardData({ silent: true })}
+              disabled={isRefreshing}
+            >
+              {isRefreshing ? "Refreshing..." : "Refresh"}
+            </button>
+
+            <button
+              type="button"
+              className="wallet-pill"
+              onClick={onOpenBuyCredits}
+              title="View wallet & buy credits"
+            >
+              <span className="wallet-pill-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none">
+                  <rect
+                    x="2.5"
+                    y="4.5"
+                    width="15"
+                    height="11"
+                    rx="2.5"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                  />
+                  <path
+                    d="M13 10H17.5"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                  />
+                  <circle cx="14" cy="10" r="1" fill="currentColor" />
+                </svg>
+              </span>
+              <span className="wallet-pill-label">Wallet</span>
+              <span className="wallet-pill-amount">
+                {walletBalance?.totalAvailableCredits ?? 0}
+              </span>
+            </button>
+          </div>
         </div>
 
-        <div className="home-head-actions">
-          <button
-            type="button"
-            className="btn-view-resume"
-            onClick={() => loadDashboardData({ silent: true })}
-            disabled={isRefreshing}
-          >
-            {isRefreshing ? "Refreshing..." : "Refresh"}
-          </button>
-
-          <button
-            type="button"
-            className="wallet-pill"
-            onClick={onOpenBuyCredits}
-            title="View wallet & buy credits"
-          >
-            <span className="wallet-pill-icon" aria-hidden="true">
-              <svg viewBox="0 0 20 20" fill="none">
-                <rect
-                  x="2.5"
-                  y="4.5"
-                  width="15"
-                  height="11"
-                  rx="2.5"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                />
-                <path
-                  d="M13 10H17.5"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                />
-                <circle cx="14" cy="10" r="1" fill="currentColor" />
-              </svg>
-            </span>
-            <span className="wallet-pill-label">Wallet</span>
-            <span className="wallet-pill-amount">
-              {walletBalance?.totalAvailableCredits ?? 0}
-            </span>
-          </button>
-        </div>
-      </div>
-
-      <div className="kpi-grid">
-        <div className="kpi-card kpi-card--blue">
-          <span className="kpi-value">{summary.totalJobsDetected ?? 0}</span>
-          <span className="kpi-label">Jobs Detected</span>
-        </div>
-        <div className="kpi-card kpi-card--green">
-          <span className="kpi-value">{summary.totalSavedJobs ?? 0}</span>
-          <span className="kpi-label">Saved Jobs</span>
-        </div>
-        <div className="kpi-card kpi-card--amber">
-          <span className="kpi-value">
-            {summary.totalJobComparisons ?? summary.totalComparisons ?? 0}
+        <div className="home-official-bar">
+          <span className="home-official-note">
+            Manage guides, updates, and resources on our web portal
           </span>
-          <span className="kpi-label">Comparisons</span>
+          <a
+            href="https://applyflow-site.vercel.app/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn-official-site"
+          >
+            <span>Visit Official Site</span>
+            <span aria-hidden="true">↗</span>
+          </a>
         </div>
-        <div className="kpi-card kpi-card--slate">
-          <span className="kpi-value">
-            {summary.totalApplicationSubmitted ??
-              summary.totalApplicationsSubmitted ??
-              summary.totalApplications ??
-              0}
-          </span>
-          <span className="kpi-label">Submitted</span>
-        </div>
-      </div>
+      </section>
 
       <div className="home-two-col">
         <section className="analytics-card">

@@ -26,8 +26,7 @@
     "contextMenus",
     "storage",
     "activeTab",
-    "scripting",
-    "alarms"
+    "scripting"
   ],
   "host_permissions": [
     "https://api.payingforapplyjobscredits.store/*",
