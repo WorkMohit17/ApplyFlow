@@ -439,7 +439,7 @@ export default function JobDetailsTab({
               </span>
               <h2 className="job-brief-title">{job.title}</h2>
             </div>
-            {job.extractionStatus && (
+            {job.extractionStatus && job.extractionStatus !== "COMPLETED" && (
               <span
                 className={`status-state-pill status-state-pill--${job.extractionStatus.toLowerCase()}`}
               >
@@ -474,72 +474,6 @@ export default function JobDetailsTab({
               </span>
             </div>
           </div>
-
-          {skills.length > 0 && (
-            <section className="job-brief-section">
-              <h3 className="resume-section-title">Skills Matrix</h3>
-              <div className="skills-matrix">
-                {highPrioritySkills.length > 0 && (
-                  <div className="skills-matrix-group">
-                    <span className="skills-group-label">Core Required</span>
-                    <div className="job-skills-wrap">
-                      {highPrioritySkills.map((skill, idx) => (
-                        <span
-                          key={skill.id || skill.slug || idx}
-                          className="job-skill-pill job-skill-pill--high"
-                        >
-                          {skill.name}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {coreRequiredSkills.length > 0 && (
-                  <div className="skills-matrix-group">
-                    <span className="skills-group-label">Additional Required</span>
-                    <div className="job-skills-wrap">
-                      {coreRequiredSkills.map((skill, idx) => (
-                        <span
-                          key={skill.id || skill.slug || idx}
-                          className="job-skill-pill job-skill-pill--req"
-                        >
-                          {skill.name}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {preferredSkills.length > 0 && (
-                  <div className="skills-matrix-group">
-                    <span className="skills-group-label">Nice to Have</span>
-                    <div className="job-skills-wrap">
-                      {preferredSkills.map((skill, idx) => (
-                        <span
-                          key={skill.id || skill.slug || idx}
-                          className="job-skill-pill job-skill-pill--pref"
-                        >
-                          {skill.name}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </section>
-          )}
-
-          {paragraphs.length > 0 && (
-            <section className="job-brief-section">
-              <h3 className="resume-section-title">Role Overview</h3>
-              <div className="job-description-body">
-                {paragraphs.map((para, idx) => (
-                  <p key={idx}>{para}</p>
-                ))}
-              </div>
-            </section>
-          )}
         </div>
       </article>
 
@@ -550,6 +484,80 @@ export default function JobDetailsTab({
           userId={userId}
           activeResume={activeResume}
         />
+      )}
+
+      {(skills.length > 0 || paragraphs.length > 0) && (
+        <article className="job-brief-card">
+          <div className="job-brief-body">
+            {skills.length > 0 && (
+              <section className="job-brief-section">
+                <h3 className="resume-section-title">Skills Matrix</h3>
+                <div className="skills-matrix">
+                  {highPrioritySkills.length > 0 && (
+                    <div className="skills-matrix-group">
+                      <span className="skills-group-label">Core Required</span>
+                      <div className="job-skills-wrap">
+                        {highPrioritySkills.map((skill, idx) => (
+                          <span
+                            key={skill.id || skill.slug || idx}
+                            className="job-skill-pill job-skill-pill--high"
+                          >
+                            {skill.name}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {coreRequiredSkills.length > 0 && (
+                    <div className="skills-matrix-group">
+                      <span className="skills-group-label">
+                        Additional Required
+                      </span>
+                      <div className="job-skills-wrap">
+                        {coreRequiredSkills.map((skill, idx) => (
+                          <span
+                            key={skill.id || skill.slug || idx}
+                            className="job-skill-pill job-skill-pill--req"
+                          >
+                            {skill.name}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {preferredSkills.length > 0 && (
+                    <div className="skills-matrix-group">
+                      <span className="skills-group-label">Nice to Have</span>
+                      <div className="job-skills-wrap">
+                        {preferredSkills.map((skill, idx) => (
+                          <span
+                            key={skill.id || skill.slug || idx}
+                            className="job-skill-pill job-skill-pill--pref"
+                          >
+                            {skill.name}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {paragraphs.length > 0 && (
+              <section className="job-brief-section">
+                <h3 className="resume-section-title">Role Overview</h3>
+                <div className="job-description-body">
+                  {paragraphs.map((para, idx) => (
+                    <p key={idx}>{para}</p>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+        </article>
       )}
 
       <ConfirmDeleteModal

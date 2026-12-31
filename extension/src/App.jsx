@@ -262,7 +262,8 @@ export default function App() {
     if (typeof chrome !== "undefined" && chrome.storage?.local) {
       await chrome.storage.local.remove([SESSION_EXPIRED_KEY]);
     }
-    setScreen("authenticated");
+    setDashboardTab("home");
+    setScreen("dashboard");
     await fetchCurrentUser(email);
   };
 

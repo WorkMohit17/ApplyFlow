@@ -30,6 +30,7 @@ export default function HomeTab({
   sharedWalletBalance = null,
   onWalletBalanceChange,
   onOpenBuyCredits,
+  onNavigateTab,
 }) {
   const [dashboard, setDashboard] = useState(null);
   const [walletBalance, setWalletBalance] = useState(sharedWalletBalance);
@@ -333,6 +334,44 @@ export default function HomeTab({
             <span aria-hidden="true">↗</span>
           </a>
         </div>
+      </section>
+
+      <section className="home-workflow-grid" aria-label="Quick workflow guide">
+        <button
+          type="button"
+          className="home-workflow-step home-workflow-step--blue"
+          onClick={() => onNavigateTab?.("captured")}
+        >
+          <span className="home-step-num">1</span>
+          <span className="home-step-copy">
+            <strong>Capture</strong>
+            <span>Right-click any job page → Save to ApplyJobs</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="home-workflow-step home-workflow-step--green"
+          onClick={() => onNavigateTab?.("saved-jobs")}
+        >
+          <span className="home-step-num">2</span>
+          <span className="home-step-copy">
+            <strong>Save &amp; Compare</strong>
+            <span>Check resume fit &amp; mark Ready to Apply</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="home-workflow-step home-workflow-step--amber"
+          onClick={() => onNavigateTab?.("applications")}
+        >
+          <span className="home-step-num">3</span>
+          <span className="home-step-copy">
+            <strong>Track Progress</strong>
+            <span>Update status &amp; tailored resumes</span>
+          </span>
+        </button>
       </section>
 
       <div className="home-two-col">

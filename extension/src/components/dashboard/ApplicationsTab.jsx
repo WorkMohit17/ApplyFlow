@@ -310,6 +310,9 @@ export default function ApplicationsTab({
       <div className="settings-head">
         <div>
           <h2 className="dash-page-title">Applications</h2>
+          <p className="dash-page-sub">
+            Click any status pill or Update Resume to keep your progress updated.
+          </p>
         </div>
       </div>
 
@@ -329,7 +332,7 @@ export default function ApplicationsTab({
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
         >
-          <option value="">All Statuses</option>
+          <option value="">All statuses</option>
           {APPLICATION_STATUS_OPTIONS.map((opt) => (
             <option key={opt.value} value={opt.value}>
               {opt.label}

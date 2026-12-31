@@ -56,9 +56,16 @@ function writeCapturedListToStorage(updater) {
   });
 }
 
-export default function CapturedJobsTab({ userId, onViewDetails }) {
+export default function CapturedJobsTab({
+  userId,
+  onViewDetails,
+  onOpenSavedJobs,
+}) {
   const [captures, setCaptures] = useState([]);
   const [captureBanner, setCaptureBanner] = useState(null);
+  const [savingCaptureId, setSavingCaptureId] = useState(null);
+  const [savedNotice, setSavedNotice] = useState("");
+  const [saveError, setSaveError] = useState("");
   const enrichedIdsRef = useRef(new Set());
 
   const loadCaptures = useCallback(async () => {
@@ -216,16 +223,92 @@ export default function CapturedJobsTab({ userId, onViewDetails }) {
     }
   };
 
+  const handleQuickSave = async (item) => {
+    if (!item?.jobPostingId || !userId || savingCaptureId) return;
+    setSaveError("");
+    setSavedNotice("");
+    setSavingCaptureId(item.captureId);
+    try {
+      const response = await apiFetch(API_ENDPOINTS.JOBS.SAVE(userId), {
+        method: "POST",
+        body: JSON.stringify({
+          jobPostingId: item.jobPostingId,
+          captureId: item.captureId,
+        }),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || !body?.data) {
+        setSaveError(
+          sanitizeUserError(
+            body?.error?.message,
+            "Unable to save job right now.",
+            "job"
+          )
+        );
+        return;
+      }
+
+      writeCapturedListToStorage((raw) =>
+        raw.filter((r) => String(r.captureId) !== String(item.captureId))
+      );
+      setCaptures((prev) =>
+        prev.filter((r) => String(r.captureId) !== String(item.captureId))
+      );
+      setSavedNotice(
+        `Saved "${item.jobTitle || item.pageTitle || "Job"}" to Saved Jobs.`
+      );
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("applyflow:analytics-updated"));
+      }
+    } catch {
+      setSaveError("Unable to connect right now. Please try again.");
+    } finally {
+      setSavingCaptureId(null);
+    }
+  };
+
   return (
     <div className="saved-jobs-panel">
       <div className="settings-head">
         <div>
           <h2 className="dash-page-title">Captured</h2>
           <p className="dash-page-sub">
-            Review captured jobs and save the ones you want to track.
+            Jobs you right-click &amp; capture appear here. Save the ones you want to track.
           </p>
         </div>
       </div>
+
+      {savedNotice && (
+        <div className="capture-banner capture-banner--success" role="status">
+          <div className="capture-banner-text">
+            <strong>Saved to Saved Jobs</strong>
+            <span>{savedNotice}</span>
+          </div>
+          {onOpenSavedJobs && (
+            <button
+              type="button"
+              className="btn-mini-view-status"
+              onClick={onOpenSavedJobs}
+            >
+              Open Saved Jobs
+            </button>
+          )}
+          <button
+            type="button"
+            className="capture-banner-close"
+            onClick={() => setSavedNotice("")}
+            aria-label="Dismiss saved notice"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {saveError && (
+        <div className="api-error-box" role="alert">
+          <p className="api-error-item">{saveError}</p>
+        </div>
+      )}
 
       {captureBanner &&
         (captureBanner.outOfCredits ||
@@ -272,7 +355,7 @@ export default function CapturedJobsTab({ userId, onViewDetails }) {
         <div className="dash-empty">
           <p className="dash-empty-title">No Captured Jobs</p>
           <p className="dash-empty-sub">
-            Browse any job portal, right-click, and select Save to ApplyJobs.
+            Right-click any job listing on the web and choose Save to ApplyJobs.
           </p>
         </div>
       ) : (
@@ -292,7 +375,7 @@ export default function CapturedJobsTab({ userId, onViewDetails }) {
             const isReady =
               item.extractionStatus === "COMPLETED" &&
               Boolean(item.jobPostingId);
-            const isSaved = Boolean(item.savedJobId);
+            const isSavingThis = savingCaptureId === item.captureId;
 
             return (
               <article key={item.captureId} className="job-card">
@@ -301,13 +384,9 @@ export default function CapturedJobsTab({ userId, onViewDetails }) {
                     <h3 className="job-card-title">
                       {item.jobTitle || item.pageTitle || "Captured Job"}
                     </h3>
-                    <div className="job-card-badges">
-                      {isSaved && (
-                        <span className="job-pill job-pill--saved">
-                          Saved ✓
-                        </span>
-                      )}
-                    </div>
+                    {isReady && (
+                      <span className="job-pill job-pill--saved">Ready</span>
+                    )}
                   </div>
 
                   <p className="job-card-company">
@@ -325,19 +404,27 @@ export default function CapturedJobsTab({ userId, onViewDetails }) {
                         aria-label="Processing job"
                       />
                     )}
-                    {!isProcessing && item.extractionStatus && (
-                      <span className="job-meta-status">
-                        {item.extractionStatus}
-                      </span>
-                    )}
                   </div>
                 </div>
 
                 <div className="job-card-actions">
                   <button
                     type="button"
+                    className="btn-save-card"
+                    disabled={!isReady || Boolean(savingCaptureId)}
+                    title={
+                      !isReady
+                        ? "Available once job processing completes"
+                        : "Save to Saved Jobs"
+                    }
+                    onClick={() => handleQuickSave(item)}
+                  >
+                    {isSavingThis ? "Saving..." : "Save"}
+                  </button>
+                  <button
+                    type="button"
                     className="btn-view-details"
-                    disabled={!isReady}
+                    disabled={!isReady || isSavingThis}
                     title={
                       !isReady
                         ? "Available once job processing completes"
@@ -345,7 +432,7 @@ export default function CapturedJobsTab({ userId, onViewDetails }) {
                     }
                     onClick={() => onViewDetails(item)}
                   >
-                    View Details
+                    Details
                   </button>
                 </div>
               </article>

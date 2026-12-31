@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ApplyJobs",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Save jobs across the web, match them against your resume, and track every application in one organized workspace.",
   "icons": {
     "16": "assets/logo.png",
