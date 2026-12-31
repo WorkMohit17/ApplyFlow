@@ -1,7 +1,6 @@
 import { useState } from "react";
 import {
   API_ENDPOINTS,
-  APP_URL,
   getApiUrl,
   isInputValidationError,
 } from "../config/api.js";
@@ -125,7 +124,7 @@ export default function SignupScreen({
 
       <header className="auth-header">
         <h1 className="auth-title">Create Your Account</h1>
-        <p className="auth-subtitle">Get started with ApplyFlow for free</p>
+        <p className="auth-subtitle">Get started with ApplyJobs for free</p>
       </header>
 
       <form className="auth-form" onSubmit={handleSubmit} noValidate>
@@ -342,28 +341,6 @@ export default function SignupScreen({
           {isSubmitting ? "Sending OTP..." : "Sign Up"}
         </button>
       </form>
-
-      <p className="terms-text">
-        By signing up, you agree to our{" "}
-        <a
-          href={`${APP_URL}/terms`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-link"
-        >
-          Terms of Service
-        </a>{" "}
-        and{" "}
-        <a
-          href={`${APP_URL}/privacy`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-link"
-        >
-          Privacy Policy
-        </a>
-        .
-      </p>
 
       <p className="auth-signin-prompt">
         Already have an account?{" "}

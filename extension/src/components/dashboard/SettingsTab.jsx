@@ -123,7 +123,7 @@ export default function SettingsTab({
               Active Profile
             </h3>
             <p className="dash-page-sub">
-              Select which resume profile ApplyFlow should use.
+              Select which resume profile ApplyJobs should use.
             </p>
           </div>
           <button

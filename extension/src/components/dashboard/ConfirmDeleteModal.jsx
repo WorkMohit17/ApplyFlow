@@ -1,3 +1,7 @@
+import { useEffect } from "react";
+import { createPortal } from "react-dom";
+import { scrollDashboardToTop } from "../../utils/scroll.js";
+
 export default function ConfirmDeleteModal({
   isOpen,
   title = "Are you sure?",
@@ -6,9 +10,15 @@ export default function ConfirmDeleteModal({
   onCancel,
   onConfirm,
 }) {
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (isOpen) {
+      scrollDashboardToTop();
+    }
+  }, [isOpen]);
 
-  return (
+  if (!isOpen || typeof document === "undefined") return null;
+
+  return createPortal(
     <div
       className="modal-backdrop"
       role="dialog"
@@ -52,6 +62,7 @@ export default function ConfirmDeleteModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

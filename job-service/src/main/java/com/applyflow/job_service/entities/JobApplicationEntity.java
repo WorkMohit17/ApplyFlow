@@ -87,7 +87,7 @@ public class JobApplicationEntity {
 
     @NotNull
     @Enumerated(EnumType.STRING)
-    @Column(name = "status", nullable = false, length = 30)
+    @Column(name = "status", nullable = false, length = 30, columnDefinition = "VARCHAR(30)")
     private ApplicationStatus status;
 
     @Column(name = "applied_at", nullable = false, updatable = false)

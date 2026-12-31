@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { emitWalletUpdated } from "../../api/billing.js";
 import {
   API_ENDPOINTS,
+  API_HOST,
   apiFetch,
   isInputValidationError,
 } from "../../config/api.js";
@@ -10,19 +11,29 @@ import { sanitizeUserError } from "../../utils/errorMessages.js";
 const POLL_INTERVAL_MS = 2000;
 const COMPARISON_STORAGE_KEY = "applyflow_job_comparisons";
 
-function getComparisonKey(userId, jobPostingId) {
-  return `${userId}:${jobPostingId}`;
+function getComparisonKey(userId, savedJobId, jobPostingId, resumeId) {
+  return `${API_HOST}:${userId}:${savedJobId || "none"}:${jobPostingId}:${
+    resumeId || "none"
+  }`;
 }
 
-async function loadStoredComparison(userId, jobPostingId) {
-  if (!userId || !jobPostingId) return null;
-  const key = getComparisonKey(userId, jobPostingId);
+async function loadStoredComparisonMeta(
+  userId,
+  savedJobId,
+  jobPostingId,
+  resumeId
+) {
+  if (!userId || !jobPostingId || !resumeId) return null;
+  const key = getComparisonKey(userId, savedJobId, jobPostingId, resumeId);
 
   if (typeof chrome !== "undefined" && chrome.storage?.local) {
     return new Promise((resolve) => {
       chrome.storage.local.get([COMPARISON_STORAGE_KEY], (res) => {
         const map = res?.[COMPARISON_STORAGE_KEY] || {};
-        resolve(map[key] || null);
+        const entry = map[key];
+        resolve(
+          entry?.id && entry?.apiHost === API_HOST ? entry : null
+        );
       });
     });
   }
@@ -30,21 +41,38 @@ async function loadStoredComparison(userId, jobPostingId) {
   try {
     const raw = window.localStorage.getItem(COMPARISON_STORAGE_KEY);
     const map = raw ? JSON.parse(raw) : {};
-    return map[key] || null;
+    const entry = map[key];
+    return entry?.id && entry?.apiHost === API_HOST ? entry : null;
   } catch {
     return null;
   }
 }
 
-function saveStoredComparison(userId, jobPostingId, comparisonData) {
-  if (!userId || !jobPostingId) return;
-  const key = getComparisonKey(userId, jobPostingId);
+function saveStoredComparisonMeta(
+  userId,
+  savedJobId,
+  jobPostingId,
+  resumeId,
+  comparisonData
+) {
+  if (!userId || !jobPostingId || !resumeId) return;
+  const key = getComparisonKey(userId, savedJobId, jobPostingId, resumeId);
+  const meta = comparisonData?.id
+    ? {
+        id: comparisonData.id,
+        status: comparisonData.status,
+        apiHost: API_HOST,
+        jobPostingId,
+        resumeId,
+        savedJobId: savedJobId || null,
+      }
+    : null;
 
   if (typeof chrome !== "undefined" && chrome.storage?.local) {
     chrome.storage.local.get([COMPARISON_STORAGE_KEY], (res) => {
       const map = { ...(res?.[COMPARISON_STORAGE_KEY] || {}) };
-      if (comparisonData) {
-        map[key] = comparisonData;
+      if (meta) {
+        map[key] = meta;
       } else {
         delete map[key];
       }
@@ -56,8 +84,8 @@ function saveStoredComparison(userId, jobPostingId, comparisonData) {
   try {
     const raw = window.localStorage.getItem(COMPARISON_STORAGE_KEY);
     const map = raw ? JSON.parse(raw) : {};
-    if (comparisonData) {
-      map[key] = comparisonData;
+    if (meta) {
+      map[key] = meta;
     } else {
       delete map[key];
     }
@@ -69,6 +97,7 @@ function saveStoredComparison(userId, jobPostingId, comparisonData) {
 
 export default function ComparisonSection({
   jobPostingId,
+  savedJobId,
   userId,
   activeResume,
 }) {
@@ -79,6 +108,7 @@ export default function ComparisonSection({
   const [isShaking, setIsShaking] = useState(false);
   const [creditToast, setCreditToast] = useState(false);
 
+  const resumeId = activeResume?.id || null;
   const comparisonId = comparison?.id;
   const status = comparison?.status;
   const isPolling = status === "PENDING" || status === "PROCESSING";
@@ -88,18 +118,71 @@ export default function ComparisonSection({
   useEffect(() => {
     let active = true;
     setErrorMsg("");
-    loadStoredComparison(userId, jobPostingId).then((saved) => {
-      if (!active) return;
-      if (saved?.id) {
-        setComparison(saved);
-      } else {
-        setComparison(null);
+    setComparison(null);
+
+    if (!userId || !jobPostingId || !resumeId) {
+      return undefined;
+    }
+
+    loadStoredComparisonMeta(userId, savedJobId, jobPostingId, resumeId).then(
+      async (savedMeta) => {
+        if (!active || !savedMeta?.id) return;
+        try {
+          const res = await apiFetch(
+            API_ENDPOINTS.COMPARISONS.GET(savedMeta.id, userId),
+            { method: "GET" }
+          );
+          const body = await res.json().catch(() => null);
+          if (!active) return;
+
+          const liveData = body?.data;
+          const matchesJob =
+            !liveData?.jobPostingId ||
+            Number(liveData.jobPostingId) === Number(jobPostingId);
+          const matchesResume =
+            !liveData?.resumeId ||
+            Number(liveData.resumeId) === Number(resumeId);
+
+          if (!res.ok || !liveData || !matchesJob || !matchesResume) {
+            saveStoredComparisonMeta(
+              userId,
+              savedJobId,
+              jobPostingId,
+              resumeId,
+              null
+            );
+            return;
+          }
+
+          if (liveData.status === "WAITING_FOR_CREDITS") {
+            saveStoredComparisonMeta(
+              userId,
+              savedJobId,
+              jobPostingId,
+              resumeId,
+              null
+            );
+            return;
+          }
+
+          setComparison(liveData);
+          saveStoredComparisonMeta(
+            userId,
+            savedJobId,
+            jobPostingId,
+            resumeId,
+            liveData
+          );
+        } catch {
+          // Leave clean Compare with Resume state if verification fails.
+        }
       }
-    });
+    );
+
     return () => {
       active = false;
     };
-  }, [userId, jobPostingId]);
+  }, [userId, savedJobId, jobPostingId, resumeId]);
 
   const triggerOutOfCreditsFeedback = () => {
     setIsShaking(true);
@@ -132,7 +215,13 @@ export default function ComparisonSection({
             message.toLowerCase().includes("insufficient credits")
           ) {
             setComparison(null);
-            saveStoredComparison(userId, jobPostingId, null);
+            saveStoredComparisonMeta(
+              userId,
+              savedJobId,
+              jobPostingId,
+              resumeId,
+              null
+            );
             triggerOutOfCreditsFeedback();
             return;
           }
@@ -149,13 +238,25 @@ export default function ComparisonSection({
         const nextData = body.data;
         if (nextData.status === "WAITING_FOR_CREDITS") {
           setComparison(null);
-          saveStoredComparison(userId, jobPostingId, null);
+          saveStoredComparisonMeta(
+            userId,
+            savedJobId,
+            jobPostingId,
+            resumeId,
+            null
+          );
           triggerOutOfCreditsFeedback();
           return;
         }
 
         setComparison(nextData);
-        saveStoredComparison(userId, jobPostingId, nextData);
+        saveStoredComparisonMeta(
+          userId,
+          savedJobId,
+          jobPostingId,
+          resumeId,
+          nextData
+        );
 
         if (
           nextData.status === "PENDING" ||
@@ -186,7 +287,7 @@ export default function ComparisonSection({
         window.clearTimeout(timeoutId);
       }
     };
-  }, [comparisonId, isPolling, userId, jobPostingId]);
+  }, [comparisonId, isPolling, userId, savedJobId, jobPostingId, resumeId]);
 
   const handleCompare = async () => {
     if (!userId || !jobPostingId) return;
@@ -229,7 +330,13 @@ export default function ComparisonSection({
         return;
       }
       setComparison(body.data);
-      saveStoredComparison(userId, jobPostingId, body.data);
+      saveStoredComparisonMeta(
+        userId,
+        savedJobId,
+        jobPostingId,
+        resumeId,
+        body.data
+      );
       emitWalletUpdated();
     } catch {
       setErrorMsg("Unable to connect right now. Please try again.");

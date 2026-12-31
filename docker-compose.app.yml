@@ -1,0 +1,334 @@
+# version: "3.9"   # Docker Compose V2 mein deprecated hai
+name: applyflow-app
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-common: &common
+  restart: unless-stopped
+  networks:
+    - applyflow-app-net
+  logging: *default-logging
+
+services:
+  # ===========================================================================
+  # KAFKA (KRaft single-broker — internal only on applyflow-app-net)
+  # ===========================================================================
+  kafka:
+    <<: *common
+    image: docker.io/apache/kafka:3.9.0
+    container_name: applyflow-kafka
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@localhost:9093"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      # Empty host (:9092) & localhost:9093 avoids Kafka 3.9.0 0.0.0.0 advertised error
+      KAFKA_LISTENERS: "PLAINTEXT://:9092,CONTROLLER://localhost:9093"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:9092"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_DIRS: "/var/lib/kafka/data"
+      KAFKA_LOG_RETENTION_HOURS: "72"
+      KAFKA_LOG_RETENTION_BYTES: "536870912"
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID}
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    mem_limit: 1024m
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+      start_period: 35s
+
+  # ===========================================================================
+  # SPRING BOOT MICROSERVICES (Connecting to Account A for MySQL & MinIO)
+  # ===========================================================================
+  identity-service:
+    <<: *common
+    build:
+      context: ./identity-service
+      dockerfile: Dockerfile
+    image: workmohit17/applyflow-identity-service:1.0.0
+    container_name: applyflow-identity-service
+    environment:
+      TZ: Asia/Kolkata
+      DATABASE_HOST: ${MYSQL_HOST}
+      DATABASE_PORT: ${MYSQL_PORT:-3306}
+      DATABASE_NAME: ${IDENTITY_DB_NAME}
+      DATABASE_USERNAME: ${MYSQL_APP_USER}
+      DATABASE_PASSWORD: ${MYSQL_APP_PASSWORD}
+      SPRING_DATASOURCE_URL: jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT:-3306}/${IDENTITY_DB_NAME}?createDatabaseIfNotExist=true&sslMode=${MYSQL_SSL_MODE:-REQUIRED}&enabledTLSProtocols=TLSv1.2,TLSv1.3&allowPublicKeyRetrieval=true
+      SPRING_JPA_SHOW_SQL: "false"
+      KAFKA_BOOTSTRAP_SERVERS: kafka
+      KAFKA_SERVER_PORT: "9092"
+      KAFKA_TOPIC_USER_REGISTERED: ${KAFKA_TOPIC_USER_REGISTERED}
+      KAFKA_TOPIC_USER_DELETED: ${KAFKA_TOPIC_USER_DELETED}
+      APP_COOKIE_SECURE: ${APP_COOKIE_SECURE:-false}
+      APP_COOKIE_DOMAIN: ${APP_COOKIE_DOMAIN:-}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-chrome-extension://*,http://localhost:3000}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+      OTP_SECRET_PEPPER: ${OTP_SECRET_PEPPER}
+      MAIL_HOST: ${MAIL_HOST}
+      MAIL_PORT: ${MAIL_PORT}
+      MAIL_USERNAME: ${MAIL_USERNAME}
+      MAIL_PASSWORD: ${MAIL_PASSWORD}
+      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx320m -XX:+UseSerialGC -XX:MaxMetaspaceSize=160m -Xss256k"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    mem_limit: 576m
+
+  billing-service:
+    <<: *common
+    build:
+      context: ./billing-service
+      dockerfile: Dockerfile
+    image: workmohit17/applyflow-billing-service:1.0.0
+    container_name: applyflow-billing-service
+    environment:
+      TZ: Asia/Kolkata
+      DATABASE_HOST: ${MYSQL_HOST}
+      DATABASE_PORT: ${MYSQL_PORT:-3306}
+      DATABASE_NAME: ${BILLING_DB_NAME}
+      DATABASE_USERNAME: ${MYSQL_APP_USER}
+      DATABASE_PASSWORD: ${MYSQL_APP_PASSWORD}
+      SPRING_DATASOURCE_URL: jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT:-3306}/${BILLING_DB_NAME}?createDatabaseIfNotExist=true&sslMode=${MYSQL_SSL_MODE:-REQUIRED}&enabledTLSProtocols=TLSv1.2,TLSv1.3&allowPublicKeyRetrieval=true
+      SPRING_JPA_SHOW_SQL: "false"
+      KAFKA_BOOTSTRAP_SERVERS: kafka
+      KAFKA_SERVER_PORT: "9092"
+      KAFKA_CONSUMER_GROUP_ID: billing-service-group
+      KAFKA_TOPIC_USER_REGISTERED: ${KAFKA_TOPIC_USER_REGISTERED}
+      KAFKA_TOPIC_USER_DELETED: ${KAFKA_TOPIC_USER_DELETED}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx320m -XX:+UseSerialGC -XX:MaxMetaspaceSize=160m -Xss256k"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    mem_limit: 576m
+
+  analytics-service:
+    <<: *common
+    build:
+      context: ./analytics-service
+      dockerfile: Dockerfile
+    image: workmohit17/applyflow-analytics-service:1.0.0
+    container_name: applyflow-analytics-service
+    environment:
+      TZ: Asia/Kolkata
+      DATABASE_HOST: ${MYSQL_HOST}
+      DATABASE_PORT: ${MYSQL_PORT:-3306}
+      DATABASE_NAME: ${ANALYTICS_DB_NAME}
+      DATABASE_USERNAME: ${MYSQL_APP_USER}
+      DATABASE_PASSWORD: ${MYSQL_APP_PASSWORD}
+      SPRING_DATASOURCE_URL: jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT:-3306}/${ANALYTICS_DB_NAME}?createDatabaseIfNotExist=true&sslMode=${MYSQL_SSL_MODE:-REQUIRED}&enabledTLSProtocols=TLSv1.2,TLSv1.3&allowPublicKeyRetrieval=true
+      SPRING_JPA_SHOW_SQL: "false"
+      KAFKA_BOOTSTRAP_SERVER_HOST: kafka
+      KAFKA_BOOTSTRAP_SERVER_PORT: "9092"
+      KAFKA_TOPIC_USER_REGISTERED: ${KAFKA_TOPIC_USER_REGISTERED}
+      KAFKA_TOPIC_USER_DELETED: ${KAFKA_TOPIC_USER_DELETED}
+      KAFKA_TOPIC_JOB_EXTRACTION_REQUESTED: ${KAFKA_TOPIC_JOB_EXTRACTION_REQUESTED}
+      KAFKA_TOPIC_JOB_EXTRACTION_COMPLETED: ${KAFKA_TOPIC_JOB_EXTRACTION_COMPLETED}
+      KAFKA_TOPIC_JOB_COMPARISON_COMPLETED: ${KAFKA_TOPIC_JOB_COMPARISON_COMPLETED}
+      KAFKA_TOPIC_APPLICATION_SELECTED: ${KAFKA_TOPIC_APPLICATION_SELECTED}
+      KAFKA_TOPIC_APPLICATION_SUBMITTED: ${KAFKA_TOPIC_APPLICATION_SUBMITTED}
+      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx320m -XX:+UseSerialGC -XX:MaxMetaspaceSize=160m -Xss256k"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    mem_limit: 576m
+
+  profile-service:
+    <<: *common
+    build:
+      context: ./profile-service
+      dockerfile: Dockerfile
+    image: workmohit17/applyflow-profile-service:1.0.0
+    container_name: applyflow-profile-service
+    environment:
+      TZ: Asia/Kolkata
+      DATABASE_HOST: ${MYSQL_HOST}
+      DATABASE_PORT: ${MYSQL_PORT:-3306}
+      DATABASE_NAME: ${PROFILE_DB_NAME}
+      DATABASE_USERNAME: ${MYSQL_APP_USER}
+      DATABASE_PASSWORD: ${MYSQL_APP_PASSWORD}
+      SPRING_DATASOURCE_URL: jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT:-3306}/${PROFILE_DB_NAME}?createDatabaseIfNotExist=true&sslMode=${MYSQL_SSL_MODE:-REQUIRED}&enabledTLSProtocols=TLSv1.2,TLSv1.3&allowPublicKeyRetrieval=true
+      SPRING_JPA_SHOW_SQL: "false"
+      MINIO_URL: ${MINIO_SCHEME:-http}://${MINIO_HOST}:${MINIO_PORT:-9000}
+      MINIO_HOST_ADDRESS: ${MINIO_HOST}
+      MINIO_HOST_PORT: ${MINIO_PORT:-9000}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+      MINIO_BUCKET_NAME: ${MINIO_BUCKET_NAME}
+      BILLING_SERVICE_HOST: billing-service
+      BILLING_SERVICE_PORT: "8085"
+      KAFKA_BOOTSTRAP_SERVERS: kafka
+      KAFKA_BOOTSTRAP_PORT: "9092"
+      KAFKA_CONSUMER_GROUP_ID: profile-service-group
+      KAFKA_TOPIC_RESUME_REQUESTED: ${KAFKA_TOPIC_RESUME_REQUESTED}
+      KAFKA_TOPIC_RESUME_PROCESSING_STARTED: ${KAFKA_TOPIC_RESUME_PROCESSING_STARTED}
+      KAFKA_TOPIC_RESUME_PROCESSING_COMPLETED: ${KAFKA_TOPIC_RESUME_PROCESSING_COMPLETED}
+      KAFKA_TOPIC_RESUME_PROCESSING_FAILED: ${KAFKA_TOPIC_RESUME_PROCESSING_FAILED}
+      JAVA_TOOL_OPTIONS: "-Xms160m -Xmx384m -XX:+UseSerialGC -XX:MaxMetaspaceSize=160m -Xss256k"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      billing-service:
+        condition: service_started
+    mem_limit: 640m
+
+  job-service:
+    <<: *common
+    build:
+      context: ./job-service
+      dockerfile: Dockerfile
+    image: workmohit17/applyflow-job-service:1.0.0
+    container_name: applyflow-job-service
+    environment:
+      TZ: Asia/Kolkata
+      DATABASE_HOST: ${MYSQL_HOST}
+      DATABASE_PORT: ${MYSQL_PORT:-3306}
+      DATABASE_NAME: ${JOB_DB_NAME}
+      DATABASE_USERNAME: ${MYSQL_APP_USER}
+      DATABASE_PASSWORD: ${MYSQL_APP_PASSWORD}
+      SPRING_DATASOURCE_URL: jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT:-3306}/${JOB_DB_NAME}?createDatabaseIfNotExist=true&sslMode=${MYSQL_SSL_MODE:-REQUIRED}&enabledTLSProtocols=TLSv1.2,TLSv1.3&allowPublicKeyRetrieval=true
+      SPRING_JPA_SHOW_SQL: "false"
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_CONSUMER_GROUP_ID: job-service-group
+      KAFKA_TOPIC_JOB_EXTRACTION_REQUESTED: ${KAFKA_TOPIC_JOB_EXTRACTION_REQUESTED}
+      KAFKA_TOPIC_JOB_EXTRACTION_STARTED: ${KAFKA_TOPIC_JOB_EXTRACTION_STARTED}
+      KAFKA_TOPIC_JOB_EXTRACTION_COMPLETED: ${KAFKA_TOPIC_JOB_EXTRACTION_COMPLETED}
+      KAFKA_TOPIC_JOB_EXTRACTION_FAILED: ${KAFKA_TOPIC_JOB_EXTRACTION_FAILED}
+      KAFKA_TOPIC_JOB_COMPARISON_REQUESTED: ${KAFKA_TOPIC_JOB_COMPARISON_REQUESTED}
+      KAFKA_TOPIC_JOB_COMPARISON_COMPLETED: ${KAFKA_TOPIC_JOB_COMPARISON_COMPLETED}
+      KAFKA_TOPIC_JOB_COMPARISON_FAILED: ${KAFKA_TOPIC_JOB_COMPARISON_FAILED}
+      KAFKA_TOPIC_APPLICATION_SELECTED: ${KAFKA_TOPIC_APPLICATION_SELECTED}
+      KAFKA_TOPIC_APPLICATION_SUBMITTED: ${KAFKA_TOPIC_APPLICATION_SUBMITTED}
+      OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-5000}
+      OUTBOX_MAX_RETRIES: ${OUTBOX_MAX_RETRIES:-5}
+      PROFILE_SERVICE_URL: http://profile-service:8082
+      BILLING_SERVICE_URL: http://billing-service:8085
+      ANALYTICS_SERVICE_URL: http://analytics-service:8084
+      JAVA_TOOL_OPTIONS: "-Xms160m -Xmx384m -XX:+UseSerialGC -XX:MaxMetaspaceSize=160m -Xss256k"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      profile-service:
+        condition: service_started
+      billing-service:
+        condition: service_started
+      analytics-service:
+        condition: service_started
+    mem_limit: 640m
+
+  api-gateway:
+    <<: *common
+    build:
+      context: ./api-gateway
+      dockerfile: Dockerfile
+    image: workmohit17/applyflow-api-gateway:1.0.0
+    container_name: applyflow-api-gateway
+    # EC2 par Caddy/Nginx lagane ke baad "127.0.0.1:8080:8080" kar dena
+    ports:
+      - "8080:8080"
+    environment:
+      TZ: Asia/Kolkata
+      IDENTITY_SERVICE_URL: http://identity-service:8081
+      PROFILE_SERVICE_URL: http://profile-service:8082
+      JOB_SERVICE_URL: http://job-service:8083
+      ANALYTICS_SERVICE_URL: http://analytics-service:8084
+      BILLING_SERVICE_URL: http://billing-service:8085
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx256m -XX:MaxDirectMemorySize=128m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m -Xss256k"
+    depends_on:
+      identity-service:
+        condition: service_started
+      profile-service:
+        condition: service_started
+      job-service:
+        condition: service_started
+      analytics-service:
+        condition: service_started
+      billing-service:
+        condition: service_started
+    mem_limit: 512m
+
+  # ===========================================================================
+  # PYTHON AI SERVICE (Kafka worker — connects to Account A MinIO)
+  # ===========================================================================
+  ai-service:
+    <<: *common
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+    image: workmohit17/applyflow-ai-service:1.0.0
+    container_name: applyflow-ai-service
+    environment:
+      PYTHONUNBUFFERED: "1"
+      TZ: Asia/Kolkata
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_CONSUMER_GROUP_ID: ai-service-group
+      KAFKA_TOPIC_RESUME_REQUESTED: ${KAFKA_TOPIC_RESUME_REQUESTED}
+      KAFKA_TOPIC_JOB_EXTRACTION_REQUESTED: ${KAFKA_TOPIC_JOB_EXTRACTION_REQUESTED}
+      KAFKA_TOPIC_JOB_COMPARISON_REQUESTED: ${KAFKA_TOPIC_JOB_COMPARISON_REQUESTED}
+      KAFKA_TOPIC_RESUME_PROCESSING_STARTED: ${KAFKA_TOPIC_RESUME_PROCESSING_STARTED}
+      KAFKA_TOPIC_RESUME_PROCESSING_COMPLETED: ${KAFKA_TOPIC_RESUME_PROCESSING_COMPLETED}
+      KAFKA_TOPIC_RESUME_PROCESSING_FAILED: ${KAFKA_TOPIC_RESUME_PROCESSING_FAILED}
+      KAFKA_TOPIC_JOB_EXTRACTION_STARTED: ${KAFKA_TOPIC_JOB_EXTRACTION_STARTED}
+      KAFKA_TOPIC_JOB_EXTRACTION_COMPLETED: ${KAFKA_TOPIC_JOB_EXTRACTION_COMPLETED}
+      KAFKA_TOPIC_JOB_EXTRACTION_FAILED: ${KAFKA_TOPIC_JOB_EXTRACTION_FAILED}
+      KAFKA_TOPIC_JOB_COMPARISON_COMPLETED: ${KAFKA_TOPIC_JOB_COMPARISON_COMPLETED}
+      KAFKA_TOPIC_JOB_COMPARISON_FAILED: ${KAFKA_TOPIC_JOB_COMPARISON_FAILED}
+      MINIO_HOST_ADDRESS: ${MINIO_HOST}
+      MINIO_HOST_PORT: ${MINIO_PORT:-9000}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+      MINIO_BUCKET_NAME: ${MINIO_BUCKET_NAME}
+      MINIO_SECURE: ${MINIO_SECURE:-false}
+      MINIO_REGION: ${MINIO_REGION:-us-east-1}
+      MINIO_AUTO_CREATE_BUCKET: ${MINIO_AUTO_CREATE_BUCKET:-true}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-6-luna}
+      OPENAI_TEMPERATURE: ${OPENAI_TEMPERATURE:-0.0}
+      OPENAI_REASONING_EFFORT: ${OPENAI_REASONING_EFFORT:-none}
+      OPENAI_TIMEOUT_SECONDS: ${OPENAI_TIMEOUT_SECONDS:-60}
+      OPENAI_MAX_RETRIES: ${OPENAI_MAX_RETRIES:-2}
+      PROFILE_EXTRACTION_MAX_LLM_RETRIES: ${PROFILE_EXTRACTION_MAX_LLM_RETRIES:-2}
+      PROFILE_SERVICE_URL: http://profile-service:8082
+      PROFILE_SERVICE_PROFILE_PATH: ${PROFILE_SERVICE_PROFILE_PATH:-/api/v1/profiles/{profile_id}}
+      PROFILE_SERVICE_TIMEOUT_SECONDS: ${PROFILE_SERVICE_TIMEOUT_SECONDS:-15}
+      PROFILE_SERVICE_MAX_RETRIES: ${PROFILE_SERVICE_MAX_RETRIES:-2}
+      JOB_COMPARISON_MAX_LLM_RETRIES: ${JOB_COMPARISON_MAX_LLM_RETRIES:-2}
+      JOB_COMPARISON_MAX_JD_CHARS: ${JOB_COMPARISON_MAX_JD_CHARS:-20000}
+      JOB_COMPARISON_MAX_PROFILE_CHARS: ${JOB_COMPARISON_MAX_PROFILE_CHARS:-24000}
+      JOB_CLASSIFICATION_ENABLED: ${JOB_CLASSIFICATION_ENABLED:-true}
+      JOB_CLASSIFICATION_MAX_CHARS: ${JOB_CLASSIFICATION_MAX_CHARS:-4000}
+      JOB_CLASSIFICATION_MIN_CONFIDENCE: ${JOB_CLASSIFICATION_MIN_CONFIDENCE:-0.6}
+      RESUME_CLASSIFICATION_ENABLED: ${RESUME_CLASSIFICATION_ENABLED:-true}
+      RESUME_CLASSIFICATION_MAX_CHARS: ${RESUME_CLASSIFICATION_MAX_CHARS:-4000}
+      RESUME_CLASSIFICATION_MIN_CONFIDENCE: ${RESUME_CLASSIFICATION_MIN_CONFIDENCE:-0.6}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      profile-service:
+        condition: service_started
+    mem_limit: 640m
+
+networks:
+  applyflow-app-net:
+    driver: bridge
+
+volumes:
+  kafka_data:

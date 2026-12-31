@@ -149,7 +149,7 @@ export default function UploadResumeScreen({
       <header className="auth-header">
         <h1 className="auth-title">Upload Your Resume</h1>
         <p className="auth-subtitle">
-          Upload your resume in PDF or DOCX so ApplyFlow can extract your skills
+          Upload your resume in PDF or DOCX so ApplyJobs can extract your skills
           and experience.
         </p>
       </header>

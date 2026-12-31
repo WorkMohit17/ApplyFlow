@@ -1,8 +1,7 @@
 import { useState } from "react";
 import {
   API_ENDPOINTS,
-  APP_URL,
-  extractAndStoreAccessToken,
+  extractAndStoreTokens,
   getApiUrl,
   isInputValidationError,
 } from "../config/api.js";
@@ -10,7 +9,6 @@ import { EMAIL_REGEX } from "../utils/validation.js";
 
 export default function LoginScreen({
   initialEmail = "",
-  initialRememberMe = false,
   onBack,
   onCreateAccount,
   onLoginSuccess,
@@ -19,7 +17,6 @@ export default function LoginScreen({
 }) {
   const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState("");
-  const [rememberMe, setRememberMe] = useState(initialRememberMe);
   const [showPassword, setShowPassword] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
   const [apiError, setApiError] = useState("");
@@ -54,8 +51,8 @@ export default function LoginScreen({
       });
 
       if (response.status === 204) {
-        extractAndStoreAccessToken(response, null);
-        onLoginSuccess({ email: trimmedEmail, rememberMe });
+        await extractAndStoreTokens(response, null);
+        onLoginSuccess({ email: trimmedEmail });
         return;
       }
 
@@ -70,8 +67,8 @@ export default function LoginScreen({
           return;
         }
         const body = await response.json().catch(() => null);
-        extractAndStoreAccessToken(response, body);
-        onLoginSuccess({ email: trimmedEmail, rememberMe });
+        await extractAndStoreTokens(response, body);
+        onLoginSuccess({ email: trimmedEmail });
         return;
       }
 
@@ -164,7 +161,7 @@ export default function LoginScreen({
 
       <header className="auth-header">
         <h1 className="auth-title">Welcome Back</h1>
-        <p className="auth-subtitle">Sign in to continue with ApplyFlow.</p>
+        <p className="auth-subtitle">Sign in to continue with ApplyJobs.</p>
       </header>
 
       <form className="auth-form" onSubmit={handleSubmit} noValidate>
@@ -316,16 +313,6 @@ export default function LoginScreen({
         </div>
 
         <div className="login-options-row">
-          <label className="remember-label">
-            <input
-              type="checkbox"
-              className="remember-checkbox"
-              checked={rememberMe}
-              onChange={(e) => setRememberMe(e.target.checked)}
-            />
-            <span>Remember me</span>
-          </label>
-
           <button
             type="button"
             className="inline-link inline-link-btn forgot-link"
@@ -360,30 +347,6 @@ export default function LoginScreen({
         >
           Create Account
         </button>
-      </p>
-
-      <hr className="auth-divider" />
-
-      <p className="terms-text terms-text--compact">
-        By continuing, you agree to our{" "}
-        <a
-          href={`${APP_URL}/terms`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-link"
-        >
-          Terms of Service
-        </a>{" "}
-        and{" "}
-        <a
-          href={`${APP_URL}/privacy`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-link"
-        >
-          Privacy Policy
-        </a>
-        .
       </p>
     </main>
   );

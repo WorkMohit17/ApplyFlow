@@ -1,5 +1,5 @@
 import { getPaymentOrder } from "../api/billing.js";
-import { APP_URL, getApiBaseUrl } from "../config/api.js";
+import { APP_URL, getApiBaseUrl, getAuthTokens } from "../config/api.js";
 import { PAYMENT_ORDER_STATUS } from "../types/billing.js";
 
 const PENDING_ORDER_STORAGE_KEY = "applyflow_pending_checkout_order";
@@ -33,7 +33,7 @@ export function openHostedRazorpayCheckout({
   const cleanWebBase = String(webAppBaseUrl || "").replace(/\/+$/, "");
   const checkoutUrl = `${cleanWebBase}/billing/checkout.html`;
 
-  const payload = {
+  const basePayload = {
     orderId: order.orderId,
     razorpayOrderId: order.razorpayOrderId,
     amountInSubunits: order.amountInSubunits,
@@ -46,33 +46,51 @@ export function openHostedRazorpayCheckout({
     ...(userProfile?.email ? { email: userProfile.email } : {}),
   };
 
-  if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
-    chrome.runtime.sendMessage({
-      type: "OPEN_HOSTED_CHECKOUT",
-      url: checkoutUrl,
-      payload,
-    });
-  } else {
-    const popupWin = window.open(checkoutUrl, "_blank");
-    if (popupWin) {
-      const targetOrigin = new URL(checkoutUrl).origin;
-      const sendTimer = window.setInterval(() => {
-        try {
-          if (popupWin.closed) {
-            window.clearInterval(sendTimer);
-            return;
-          }
-          popupWin.postMessage(
-            { type: "APPLYFLOW_CHECKOUT_PAYLOAD", payload },
-            targetOrigin
-          );
-        } catch {
-          // Ignore transient cross-origin readiness checks.
+  getAuthTokens()
+    .then(({ accessToken, refreshToken }) => {
+      const payload = {
+        ...basePayload,
+        ...(accessToken ? { accessToken } : {}),
+        ...(refreshToken ? { refreshToken } : {}),
+      };
+
+      if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+        chrome.runtime.sendMessage({
+          type: "OPEN_HOSTED_CHECKOUT",
+          url: checkoutUrl,
+          payload,
+        });
+      } else {
+        const popupWin = window.open(checkoutUrl, "_blank");
+        if (popupWin) {
+          const targetOrigin = new URL(checkoutUrl).origin;
+          const sendTimer = window.setInterval(() => {
+            try {
+              if (popupWin.closed) {
+                window.clearInterval(sendTimer);
+                return;
+              }
+              popupWin.postMessage(
+                { type: "APPLYFLOW_CHECKOUT_PAYLOAD", payload },
+                targetOrigin
+              );
+            } catch {
+              // Ignore transient cross-origin readiness checks.
+            }
+          }, 250);
+          window.setTimeout(() => window.clearInterval(sendTimer), 5000);
         }
-      }, 250);
-      window.setTimeout(() => window.clearInterval(sendTimer), 5000);
-    }
-  }
+      }
+    })
+    .catch(() => {
+      if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+        chrome.runtime.sendMessage({
+          type: "OPEN_HOSTED_CHECKOUT",
+          url: checkoutUrl,
+          payload: basePayload,
+        });
+      }
+    });
 
   return checkoutUrl;
 }

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>ApplyFlow — Complete Credit Purchase</title>
+    <title>ApplyJobs — Complete Credit Purchase</title>
     <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
     <style>
       :root {
@@ -258,7 +258,7 @@
       <div class="brand-row">
         <div class="brand-badge">
           <span class="brand-dot" aria-hidden="true"></span>
-          <span>ApplyFlow</span>
+          <span>ApplyJobs</span>
         </div>
         <span class="secure-pill">Razorpay Checkout</span>
       </div>
@@ -312,16 +312,14 @@
       </div>
 
       <p class="footer-note">
-        Credits are added directly to your ApplyFlow wallet upon confirmation.
+        Credits are added directly to your ApplyJobs wallet upon confirmation.
       </p>
     </main>
 
     <script>
       (function () {
         const ALLOWED_API_ORIGINS = new Set([
-          "http://localhost:8080",
-          "http://127.0.0.1:8080",
-          "https://caddy-recollect-closure.ngrok-free.dev",
+          "https://api.payingforapplyjobscredits.store",
           window.location.origin,
         ]);
 
@@ -428,7 +426,7 @@
             .toUpperCase();
           const keyId = String(rawPayload.keyId || "").trim();
           const packageName = String(
-            rawPayload.packageName || "ApplyFlow Credits"
+            rawPayload.packageName || "ApplyJobs Credits"
           ).trim();
           const creditsToGrant = Number(rawPayload.creditsToGrant || 0);
           const apiBase = validateApiBase(
@@ -436,6 +434,8 @@
           );
           const prefillName = String(rawPayload.name || "").trim();
           const prefillEmail = String(rawPayload.email || "").trim();
+          let accessToken = String(rawPayload.accessToken || "").trim();
+          let refreshToken = String(rawPayload.refreshToken || "").trim();
 
           const isValid =
             Number.isInteger(orderId) &&
@@ -471,36 +471,74 @@
           let paymentFailedHandled = false;
           let autoSyncTimer = null;
 
+          function updateStoredTokens(nextAccess, nextRefresh) {
+            if (nextAccess) accessToken = nextAccess;
+            if (nextRefresh) refreshToken = nextRefresh;
+            try {
+              const current = readPayloadFromStorage() || rawPayload;
+              window.sessionStorage.setItem(
+                STORAGE_KEY,
+                JSON.stringify({
+                  ...current,
+                  ...(accessToken ? { accessToken } : {}),
+                  ...(refreshToken ? { refreshToken } : {}),
+                })
+              );
+            } catch {
+              // Ignore storage errors.
+            }
+          }
+
           async function apiRequestWithRefresh(url, init = {}) {
+            const buildReqHeaders = () => ({
+              "Content-Type": "application/json",
+              ...(accessToken ? { Authorization: "Bearer " + accessToken } : {}),
+              ...(init.headers || {}),
+            });
+
             const response = await fetch(url, {
               ...init,
               credentials: "include",
-              headers: {
-                "Content-Type": "application/json",
-                ...(init.headers || {}),
-              },
+              headers: buildReqHeaders(),
             });
 
-            if (response.status === 401) {
+            if (response.status === 401 && refreshToken) {
               const refreshRes = await fetch(apiBase + "/auth/refresh", {
                 method: "POST",
                 credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ refreshToken: refreshToken }),
               }).catch(() => null);
 
               if (refreshRes && (refreshRes.status === 204 || refreshRes.ok)) {
+                const refreshBody = await refreshRes
+                  .clone()
+                  .json()
+                  .catch(() => null);
+                const nextAccess =
+                  refreshBody?.data?.accessToken ||
+                  refreshBody?.accessToken ||
+                  refreshRes.headers
+                    ?.get("Authorization")
+                    ?.replace(/^Bearer\s+/i, "")
+                    ?.trim() ||
+                  "";
+                const nextRefresh =
+                  refreshBody?.data?.refreshToken ||
+                  refreshBody?.refreshToken ||
+                  "";
+                updateStoredTokens(nextAccess, nextRefresh);
+
                 return fetch(url, {
                   ...init,
                   credentials: "include",
-                  headers: {
-                    "Content-Type": "application/json",
-                    ...(init.headers || {}),
-                  },
+                  headers: buildReqHeaders(),
                 });
               }
             }
 
-          return response;
-        }
+            return response;
+          }
 
           function handleSettledOrder(order) {
             if (order?.status === "SUCCESS") {
@@ -515,7 +553,7 @@
                 "success",
                 "Payment successful! +" +
                   granted +
-                  " credits added. You can close this tab and return to ApplyFlow.",
+                  " credits added. You can close this tab and return to ApplyJobs.",
                 false
               );
               showButtons({ close: true });
@@ -561,7 +599,7 @@
               if (res.status === 401) {
                 setStatus(
                   "warn",
-                  "Payment status could not be checked from this tab because your session cookie is only active in the ApplyFlow extension. Return to ApplyFlow to confirm your credits.",
+                  "Payment status could not be checked from this tab because your session cookie is only active in the ApplyJobs extension. Return to ApplyJobs to confirm your credits.",
                   false
                 );
                 showButtons({ close: true, sync: true });
@@ -637,7 +675,7 @@
             if (res.status === 401) {
               setStatus(
                 "warn",
-                "Payment received by Razorpay! Session cookies are not available on this tab—please return to the ApplyFlow extension to confirm your +" +
+                "Payment received by Razorpay! Session cookies are not available on this tab—please return to the ApplyJobs extension to confirm your +" +
                   creditsToGrant +
                   " credits.",
                 false
@@ -699,7 +737,7 @@
             key: keyId,
             amount: amountInSubunits,
             currency: currency,
-            name: "ApplyFlow",
+            name: "ApplyJobs",
             description: packageName + " (" + creditsToGrant + " credits)",
             order_id: razorpayOrderId,
             prefill: {
@@ -782,7 +820,7 @@
             if (initialized) return;
             setStatus(
               "error",
-              "Checkout session not found. Please return to the ApplyFlow extension and start your purchase again.",
+              "Checkout session not found. Please return to the ApplyJobs extension and start your purchase again.",
               false
             );
             showButtons({ close: true });

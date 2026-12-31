@@ -122,6 +122,15 @@ export default function MyProfileTab({ resumeId, onGoToSettings }) {
                 {profile.totalExperienceMonths} mos exp
               </span>
             )}
+            {onGoToSettings && (
+              <button
+                type="button"
+                className="btn-view-resume"
+                onClick={onGoToSettings}
+              >
+                Switch / Upload Resume
+              </button>
+            )}
           </div>
         </div>
 

@@ -71,6 +71,8 @@ public class AuthServiceImpl implements AuthService {
     @Value("${jwt.refresh-token.expiration-days}")
     private long refreshTokenValidityDays;
 
+    private static final String REFRESH_TOKEN_EXPIRED_MESSAGE = "expired";
+
     @Override
     public OtpSentResponseDTO requestSignupOtp(RegisterRequestDTO request) {
         String normalizedEmail = normalizeEmail(request.getEmail());
@@ -165,29 +167,25 @@ public class AuthServiceImpl implements AuthService {
         String tokenHash = hashValue(incomingToken);
 
         RefreshTokenEntity storedToken = refreshTokenRepository.findByTokenHash(tokenHash)
-                .orElseThrow(() -> new InvalidTokenException("Invalid refresh token."));
+                .orElseThrow(() -> new InvalidTokenException(REFRESH_TOKEN_EXPIRED_MESSAGE));
 
         LocalDateTime now = LocalDateTime.now();
 
         if (storedToken.isRevoked()) {
-            refreshTokenRepository.revokeAllActiveByUserId(userId, now);
-            throw new InvalidTokenException("Refresh token reuse detected. All sessions revoked.");
+            throw new InvalidTokenException(REFRESH_TOKEN_EXPIRED_MESSAGE);
         }
 
         if (storedToken.isExpired()) {
-            throw new InvalidTokenException("Refresh token has expired.");
+            storedToken.revoke(now);
+            refreshTokenRepository.save(storedToken);
+            throw new InvalidTokenException(REFRESH_TOKEN_EXPIRED_MESSAGE);
         }
 
         UserEntity user = userService.getUserById(userId);
         validateUserIsActive(user);
 
-        storedToken.revoke(now);
-        refreshTokenRepository.save(storedToken);
-
         String newAccessToken = jwtService.generateAccessToken(user);
-        String newRefreshToken = issueAndPersistRefreshToken(user);
-
-        return new RefreshTokenResponseDTO(newAccessToken, newRefreshToken);
+        return new RefreshTokenResponseDTO(newAccessToken);
     }
 
     @Override
@@ -325,7 +323,7 @@ public class AuthServiceImpl implements AuthService {
         try {
             return jwtService.getUserIdFromRefreshToken(token);
         } catch (JwtException | IllegalArgumentException ex) {
-            throw new InvalidTokenException("Invalid or expired refresh token.");
+            throw new InvalidTokenException(REFRESH_TOKEN_EXPIRED_MESSAGE);
         }
     }
 

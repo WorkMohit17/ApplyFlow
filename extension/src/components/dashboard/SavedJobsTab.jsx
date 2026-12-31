@@ -24,6 +24,7 @@ function formatEnum(value) {
 
 export default function SavedJobsTab({ userId, onViewDetails }) {
   const [jobs, setJobs] = useState([]);
+  const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [workModeFilter, setWorkModeFilter] = useState("");
   const [sortDir, setSortDir] = useState("desc");
@@ -133,6 +134,9 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
       const next = changes[CAPTURE_STATUS_KEY].newValue;
       setCaptureBanner(next || null);
       if (
+        next?.extractionStatus === "RECEIVED" ||
+        next?.extractionStatus === "PENDING" ||
+        next?.extractionStatus === "PROCESSING" ||
         next?.extractionStatus === "COMPLETED" ||
         next?.extractionStatus === "FAILED"
       ) {
@@ -151,69 +155,60 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
     }
   };
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredJobs = normalizedQuery
+    ? jobs.filter((job) => {
+        const title = String(job.jobTitle || "").toLowerCase();
+        const company = String(job.company?.name || "").toLowerCase();
+        const location = String(job.location || "").toLowerCase();
+        return (
+          title.includes(normalizedQuery) ||
+          company.includes(normalizedQuery) ||
+          location.includes(normalizedQuery)
+        );
+      })
+    : jobs;
+
   return (
     <div className="saved-jobs-panel">
       <div className="settings-head">
         <div>
           <h2 className="dash-page-title">Saved Jobs</h2>
+          <p className="dash-page-sub">
+            Compare saved jobs with your resume or mark them Ready to Apply.
+          </p>
         </div>
       </div>
 
-      {captureBanner && (() => {
-        const isBannerProcessing =
-          !captureBanner.outOfCredits &&
-          (captureBanner.extractionStatus === "RECEIVED" ||
-            captureBanner.extractionStatus === "PENDING" ||
-            captureBanner.extractionStatus === "PROCESSING");
-
-        return (
+      {captureBanner &&
+        (captureBanner.outOfCredits ||
+          captureBanner.extractionStatus === "WAITING_FOR_CREDITS" ||
+          captureBanner.extractionStatus === "FAILED") && (
           <div
             className={`capture-banner ${
               captureBanner.outOfCredits ||
               captureBanner.extractionStatus === "WAITING_FOR_CREDITS"
                 ? "capture-banner--warning"
-                : captureBanner.extractionStatus === "FAILED"
-                ? "capture-banner--error"
-                : captureBanner.extractionStatus === "COMPLETED"
-                ? "capture-banner--success"
-                : "capture-banner--info"
+                : "capture-banner--error"
             }`}
             role="status"
           >
-            <div className="capture-banner-text capture-banner-text--full">
-              {isBannerProcessing ? (
-                <div className="processing-strip-wrap">
-                  <div className="processing-strip-label">
-                    {captureBanner.pageTitle
-                      ? `Saving "${captureBanner.pageTitle}"...`
-                      : "Saving job..."}
-                  </div>
-                  <div
-                    className="af-color-strip-loader"
-                    aria-label="Processing job"
-                  />
-                </div>
-              ) : (
-                <>
-                  <strong>
-                    {captureBanner.outOfCredits ||
-                    captureBanner.extractionStatus === "WAITING_FOR_CREDITS"
-                      ? "Out of Credits"
-                      : captureBanner.extractionStatus}
-                  </strong>
-                  <span>
-                    {captureBanner.message
-                      ? sanitizeUserError(
-                          captureBanner.message,
-                          "Unable to save this job. Please try again.",
-                          "job"
-                        )
-                      : captureBanner.pageTitle
-                      ? `Saving "${captureBanner.pageTitle}"`
-                      : "Processing job capture..."}
-                  </span>
-                </>
-              )}
+            <div className="capture-banner-text">
+              <strong>
+                {captureBanner.outOfCredits ||
+                captureBanner.extractionStatus === "WAITING_FOR_CREDITS"
+                  ? "Out of Credits"
+                  : captureBanner.extractionStatus}
+              </strong>
+              <span>
+                {captureBanner.message
+                  ? sanitizeUserError(
+                      captureBanner.message,
+                      "Unable to save this job. Please try again.",
+                      "job"
+                    )
+                  : "Unable to save this job. Please try again."}
+              </span>
             </div>
             <button
               type="button"
@@ -224,17 +219,25 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
               ×
             </button>
           </div>
-        );
-      })()}
+        )}
 
       <div className="jobs-filter-bar">
+        <input
+          type="search"
+          className="filter-search"
+          placeholder="Search title, company, or location..."
+          aria-label="Search saved jobs"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+        />
+
         <select
           className="filter-select"
           aria-label="Filter by status"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
         >
-          <option value="">All Statuses</option>
+          <option value="">All statuses</option>
           <option value="SAVED">Saved</option>
           <option value="APPLIED">Applied</option>
         </select>
@@ -274,16 +277,29 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
           <div className="status-spinner status-spinner--sm" aria-hidden="true" />
           <p className="dash-empty-sub">Loading saved jobs...</p>
         </div>
-      ) : jobs.length === 0 ? (
+      ) : filteredJobs.length === 0 ? (
         <div className="dash-empty">
-          <p className="dash-empty-title">No Saved Jobs</p>
-          <p className="dash-empty-sub">
-            Browse any job portal, right-click, and select Save to ApplyFlow.
+          <p className="dash-empty-title">
+            {jobs.length > 0 ? "No Matching Saved Jobs" : "No Saved Jobs"}
           </p>
+          <p className="dash-empty-sub">
+            {jobs.length > 0
+              ? "Try a different search term or clear your filters."
+              : "Capture a job on any portal, then save it to compare and apply."}
+          </p>
+          {searchQuery && (
+            <button
+              type="button"
+              className="btn-view-resume"
+              onClick={() => setSearchQuery("")}
+            >
+              Clear Search
+            </button>
+          )}
         </div>
       ) : (
         <div className="jobs-list">
-          {jobs.map((job) => {
+          {filteredJobs.map((job) => {
             const salary = formatSalary(
               job.salaryMin,
               job.salaryMax,
@@ -297,6 +313,7 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
               job.extractionStatus === "PROCESSING" ||
               job.extractionStatus === "PENDING" ||
               job.extractionStatus === "RECEIVED";
+            const statusLabel = formatEnum(job.savedJobStatus);
 
             return (
               <article key={job.id} className="job-card">
@@ -306,11 +323,11 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
                       {job.jobTitle || "Untitled Job"}
                     </h3>
                     <div className="job-card-badges">
-                      {job.savedJobStatus && (
+                      {statusLabel && (
                         <span
                           className={`job-pill job-pill--${job.savedJobStatus.toLowerCase()}`}
                         >
-                          {job.savedJobStatus}
+                          {statusLabel}
                         </span>
                       )}
                       {isOutOfCredits && (
@@ -336,13 +353,6 @@ export default function SavedJobsTab({ userId, onViewDetails }) {
                         aria-label="Processing job"
                       />
                     )}
-                    {!isOutOfCredits &&
-                      !isJobProcessing &&
-                      job.extractionStatus && (
-                        <span className="job-meta-status">
-                          {job.extractionStatus}
-                        </span>
-                      )}
                   </div>
                 </div>
 

@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { API_ENDPOINTS, apiFetch } from "../../config/api.js";
+import { sanitizeUserError } from "../../utils/errorMessages.js";
 import ConfirmDeleteModal from "./ConfirmDeleteModal.jsx";
+import {
+  ApplicationStatusModal,
+  ResumePickerModal,
+  getStatusOption,
+} from "./SelectionModals.jsx";
 
 function formatEnum(value) {
   if (!value || value === "UNSPECIFIED") return "";
@@ -34,6 +40,7 @@ function formatDate(dateStr) {
 export default function ApplicationDetailsTab({
   applicationId,
   userId,
+  resumes = [],
   onBack,
   onDeleted,
 }) {
@@ -41,6 +48,12 @@ export default function ApplicationDetailsTab({
   const [isLoading, setIsLoading] = useState(true);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+  const [showStatusModal, setShowStatusModal] = useState(false);
+  const [showResumeEditor, setShowResumeEditor] = useState(false);
+  const [selectedNewResumeId, setSelectedNewResumeId] = useState(null);
+  const [isSavingResume, setIsSavingResume] = useState(false);
+  const [modalError, setModalError] = useState("");
   const [isCloudBursting, setIsCloudBursting] = useState(false);
   const [activeSubTab, setActiveSubTab] = useState("overview");
   const [errorMsg, setErrorMsg] = useState("");
@@ -60,7 +73,10 @@ export default function ApplicationDetailsTab({
         if (cancelled) return;
         if (!res.ok) {
           setErrorMsg(
-            body?.error?.message || "Unable to load application details."
+            sanitizeUserError(
+              body?.error?.message,
+              "Unable to load application details."
+            )
           );
           return;
         }
@@ -68,9 +84,7 @@ export default function ApplicationDetailsTab({
       })
       .catch(() => {
         if (!cancelled) {
-          setErrorMsg(
-            "Could not connect to the server to load application details."
-          );
+          setErrorMsg("Unable to connect right now. Please try again.");
         }
       })
       .finally(() => {
@@ -102,13 +116,101 @@ export default function ApplicationDetailsTab({
       }
 
       const body = await response.json().catch(() => null);
-      setErrorMsg(body?.error?.message || "Unable to delete application.");
+      setErrorMsg(
+        sanitizeUserError(
+          body?.error?.message,
+          "Unable to delete application."
+        )
+      );
       setShowDeleteConfirm(false);
     } catch {
-      setErrorMsg("Could not connect to the server to delete application.");
+      setErrorMsg("Unable to connect right now. Please try again.");
       setShowDeleteConfirm(false);
     } finally {
       setIsDeleting(false);
+    }
+  };
+
+  const handleStatusChange = async (nextStatus) => {
+    if (!applicationId || !userId || !nextStatus || isUpdatingStatus) return;
+    setErrorMsg("");
+    setModalError("");
+    setIsUpdatingStatus(true);
+    try {
+      const response = await apiFetch(
+        API_ENDPOINTS.APPLICATIONS.UPDATE_STATUS(applicationId, userId),
+        {
+          method: "PATCH",
+          body: JSON.stringify({ status: nextStatus }),
+        }
+      );
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        setModalError(
+          sanitizeUserError(
+            body?.error?.message,
+            "Unable to update application status."
+          )
+        );
+        return;
+      }
+      setApp((prev) =>
+        body?.data
+          ? { ...prev, ...body.data }
+          : { ...prev, status: nextStatus }
+      );
+      setShowStatusModal(false);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("applyflow:analytics-updated"));
+      }
+    } catch {
+      setModalError("Unable to connect right now. Please try again.");
+    } finally {
+      setIsUpdatingStatus(false);
+    }
+  };
+
+  const handleUpdateResume = async () => {
+    if (!applicationId || !userId || isSavingResume) return;
+    const chosen = resumes.find(
+      (r) => Number(r.id) === Number(selectedNewResumeId)
+    );
+    if (!chosen?.id || !chosen?.profileId) {
+      setModalError("Please select a valid resume profile.");
+      return;
+    }
+
+    setErrorMsg("");
+    setModalError("");
+    setIsSavingResume(true);
+    try {
+      const response = await apiFetch(
+        API_ENDPOINTS.APPLICATIONS.UPDATE_RESUME(applicationId, userId),
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            profileId: chosen.profileId,
+            resumeId: chosen.id,
+            selectedResumeName: (chosen.fileName || "").slice(0, 255),
+          }),
+        }
+      );
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        setModalError(
+          sanitizeUserError(
+            body?.error?.message,
+            "Unable to update application resume."
+          )
+        );
+        return;
+      }
+      setApp((prev) => (body?.data ? { ...prev, ...body.data } : prev));
+      setShowResumeEditor(false);
+    } catch {
+      setModalError("Unable to connect right now. Please try again.");
+    } finally {
+      setIsSavingResume(false);
     }
   };
 
@@ -226,14 +328,46 @@ export default function ApplicationDetailsTab({
               {app.jobTitle || posting.title}
             </h2>
           </div>
-          {app.status && (
-            <span className="app-tracker-status">{app.status}</span>
-          )}
+          <div className="app-hero-status-wrap">
+            {(() => {
+              const statusOpt = getStatusOption(app.status);
+              return (
+                <button
+                  type="button"
+                  className={`app-status-trigger app-status-trigger--${statusOpt.slug}`}
+                  aria-label="Update application status"
+                  onClick={() => {
+                    setModalError("");
+                    setShowStatusModal(true);
+                  }}
+                >
+                  <span className="app-status-dot" aria-hidden="true" />
+                  <span>{statusOpt.label}</span>
+                  <span className="app-status-caret" aria-hidden="true">▾</span>
+                </button>
+              );
+            })()}
+          </div>
         </div>
 
         <div className="app-tracker-grid">
           <div className="app-tracker-stat">
-            <span className="app-tracker-stat-label">Resume Used</span>
+            <div className="app-stat-head">
+              <span className="app-tracker-stat-label">Resume Used</span>
+              {resumes.length > 0 && (
+                <button
+                  type="button"
+                  className="btn-link-inline"
+                  onClick={() => {
+                    setModalError("");
+                    setSelectedNewResumeId(app.resumeId || resumes[0]?.id || null);
+                    setShowResumeEditor(true);
+                  }}
+                >
+                  Update Resume
+                </button>
+              )}
+            </div>
             <span className="app-tracker-stat-value">
               {app.selectedResumeName || "—"}
             </span>
@@ -347,6 +481,41 @@ export default function ApplicationDetailsTab({
           )}
         </section>
       )}
+
+      <ApplicationStatusModal
+        isOpen={showStatusModal}
+        subtitle={
+          `${app.jobTitle || "Application"}${
+            app.companyName ? ` • ${app.companyName}` : ""
+          }`
+        }
+        currentStatus={app.status}
+        isUpdating={isUpdatingStatus}
+        scrollToTopOnOpen={true}
+        errorMsg={modalError}
+        onSelect={handleStatusChange}
+        onClose={() => setShowStatusModal(false)}
+      />
+
+      <ResumePickerModal
+        isOpen={showResumeEditor}
+        title="Update Application Resume"
+        subtitle={
+          `${app.jobTitle || "Application"}${
+            app.companyName ? ` • ${app.companyName}` : ""
+          }`
+        }
+        resumes={resumes}
+        selectedResumeId={selectedNewResumeId}
+        isSaving={isSavingResume}
+        scrollToTopOnOpen={true}
+        confirmLabel="Save Resume"
+        savingLabel="Saving..."
+        errorMsg={modalError}
+        onSelectResume={setSelectedNewResumeId}
+        onConfirm={handleUpdateResume}
+        onClose={() => setShowResumeEditor(false)}
+      />
 
       <ConfirmDeleteModal
         isOpen={showDeleteConfirm}

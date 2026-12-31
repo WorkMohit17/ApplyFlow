@@ -1,7 +1,11 @@
 import { useEffect, useState } from "react";
 import { API_ENDPOINTS, apiFetch } from "../../config/api.js";
+import { sanitizeUserError } from "../../utils/errorMessages.js";
 import ComparisonSection from "./ComparisonSection.jsx";
 import ConfirmDeleteModal from "./ConfirmDeleteModal.jsx";
+import { ResumePickerModal } from "./SelectionModals.jsx";
+
+const CAPTURED_JOBS_KEY = "applyflow_captured_jobs";
 
 function formatEnum(value) {
   if (!value || value === "UNSPECIFIED") return "";
@@ -22,20 +26,29 @@ function formatSalary(min, max, currency) {
 }
 
 export default function JobDetailsTab({
-  savedJob,
+  savedJob = null,
+  capturedJob = null,
   userId,
   resumes = [],
   activeResume,
   onBack,
   onDeleted,
   onApplied,
+  onSaved,
 }) {
-  const jobPostingId = savedJob?.jobPostingId;
+  const isCapturedView = Boolean(capturedJob && !savedJob);
+  const jobPostingId = savedJob?.jobPostingId ?? capturedJob?.jobPostingId;
+  const [savedJobRecord, setSavedJobRecord] = useState(savedJob);
+  const currentSavedJobId =
+    savedJobRecord?.id ?? capturedJob?.savedJobId ?? null;
+  const isSaved = Boolean(currentSavedJobId);
+
   const [job, setJob] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isSavingJob, setIsSavingJob] = useState(false);
   const [isCloudBursting, setIsCloudBursting] = useState(false);
   const [showResumePicker, setShowResumePicker] = useState(false);
   const [selectedResumeId, setSelectedResumeId] = useState(
@@ -46,6 +59,10 @@ export default function JobDetailsTab({
   const [hasApplied, setHasApplied] = useState(
     Boolean(savedJob?.applicationId || savedJob?.savedJobStatus === "APPLIED")
   );
+
+  useEffect(() => {
+    setSavedJobRecord(savedJob);
+  }, [savedJob]);
 
   useEffect(() => {
     if (!selectedResumeId && (activeResume?.id || resumes[0]?.id)) {
@@ -65,14 +82,20 @@ export default function JobDetailsTab({
         const body = await res.json().catch(() => null);
         if (cancelled) return;
         if (!res.ok) {
-          setErrorMsg(body?.error?.message || "Unable to load job details.");
+          setErrorMsg(
+            sanitizeUserError(
+              body?.error?.message,
+              "Unable to load job details.",
+              "job"
+            )
+          );
           return;
         }
         setJob(body?.data || null);
       })
       .catch(() => {
         if (!cancelled) {
-          setErrorMsg("Could not connect to the server to load job details.");
+          setErrorMsg("Unable to connect right now. Please try again.");
         }
       })
       .finally(() => {
@@ -84,32 +107,112 @@ export default function JobDetailsTab({
     };
   }, [jobPostingId, userId]);
 
+  const handleSaveCapturedJob = async () => {
+    if (!job?.id || !userId || isSavingJob || isSaved) return;
+    setApplyError("");
+    setIsSavingJob(true);
+    try {
+      const response = await apiFetch(API_ENDPOINTS.JOBS.SAVE(userId), {
+        method: "POST",
+        body: JSON.stringify({
+          jobPostingId: job.id,
+          captureId: capturedJob?.captureId ?? null,
+        }),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || !body?.data) {
+        setApplyError(
+          sanitizeUserError(
+            body?.error?.message,
+            "Unable to save job right now.",
+            "job"
+          )
+        );
+        return;
+      }
+
+      const savedSummary = body.data;
+      setSavedJobRecord(savedSummary);
+
+      if (
+        capturedJob?.captureId &&
+        typeof chrome !== "undefined" &&
+        chrome.storage?.local
+      ) {
+        await new Promise((resolve) => {
+          chrome.storage.local.get([CAPTURED_JOBS_KEY], (res) => {
+            const raw = Array.isArray(res?.[CAPTURED_JOBS_KEY])
+              ? res[CAPTURED_JOBS_KEY]
+              : [];
+            const next = raw.filter(
+              (item) => String(item.captureId) !== String(capturedJob.captureId)
+            );
+            chrome.storage.local.set({ [CAPTURED_JOBS_KEY]: next }, resolve);
+          });
+        });
+      }
+
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("applyflow:analytics-updated"));
+      }
+      onSaved?.(savedSummary);
+    } catch {
+      setApplyError("Unable to connect right now. Please try again.");
+    } finally {
+      setIsSavingJob(false);
+    }
+  };
+
   const handleConfirmDelete = async () => {
-    if (!savedJob?.id || !userId || isDeleting) return;
+    if (!currentSavedJobId || !userId || isDeleting) return;
     setApplyError("");
     setIsDeleting(true);
 
     try {
       const response = await apiFetch(
-        API_ENDPOINTS.JOBS.DELETE_SAVED(savedJob.id, userId),
+        API_ENDPOINTS.JOBS.DELETE_SAVED(currentSavedJobId, userId),
         { method: "DELETE" }
       );
       if (response.status === 204 || response.ok) {
         setShowDeleteConfirm(false);
         setIsCloudBursting(true);
+        if (
+          capturedJob?.captureId &&
+          typeof chrome !== "undefined" &&
+          chrome.storage?.local
+        ) {
+          chrome.storage.local.get([CAPTURED_JOBS_KEY], (res) => {
+            const raw = Array.isArray(res?.[CAPTURED_JOBS_KEY])
+              ? res[CAPTURED_JOBS_KEY]
+              : [];
+            const next = raw.map((item) =>
+              String(item.captureId) === String(capturedJob.captureId)
+                ? { ...item, savedJobId: null, savedJobStatus: null }
+                : item
+            );
+            chrome.storage.local.set({ [CAPTURED_JOBS_KEY]: next });
+          });
+        }
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent("applyflow:analytics-updated"));
         }
         window.setTimeout(() => {
-          if (onDeleted) onDeleted(savedJob.id);
+          setSavedJobRecord(null);
+          if (onDeleted) onDeleted(currentSavedJobId);
         }, 460);
         return;
       }
       const body = await response.json().catch(() => null);
-      setApplyError(body?.error?.message || "Unable to delete saved job.");
+      setApplyError(
+        sanitizeUserError(
+          body?.error?.message,
+          "Unable to delete saved job.",
+          "job"
+        )
+      );
       setShowDeleteConfirm(false);
     } catch {
-      setApplyError("Could not connect to the server to delete saved job.");
+      setApplyError("Unable to connect right now. Please try again.");
       setShowDeleteConfirm(false);
     } finally {
       setIsDeleting(false);
@@ -135,21 +238,24 @@ export default function JobDetailsTab({
         method: "POST",
         body: JSON.stringify({
           jobPostingId: job.id,
-          savedJobId: savedJob?.id ?? null,
+          savedJobId: currentSavedJobId ?? null,
           profileId: chosenResume.profileId,
           resumeId: chosenResume.id,
           selectedResumeName: chosenResume.fileName || "",
-          jobTitle: job.title || savedJob?.jobTitle || "",
-          jobUrl: job.canonicalUrl || savedJob?.canonicalUrl || "",
-          companyName: job.company?.name || savedJob?.company?.name || "",
-          status: "APPLIED",
+          jobTitle: job.title || savedJobRecord?.jobTitle || capturedJob?.jobTitle || "",
+          jobUrl: job.canonicalUrl || savedJobRecord?.canonicalUrl || capturedJob?.canonicalUrl || "",
+          companyName: job.company?.name || savedJobRecord?.company?.name || capturedJob?.companyName || "",
+          status: "READY_TO_APPLY",
         }),
       });
 
       const body = await response.json().catch(() => null);
       if (!response.ok) {
         setApplyError(
-          body?.error?.message || "Unable to submit application."
+          sanitizeUserError(
+            body?.error?.message,
+            "Unable to submit application."
+          )
         );
         return;
       }
@@ -161,7 +267,7 @@ export default function JobDetailsTab({
       }
       if (onApplied) onApplied(body?.data);
     } catch {
-      setApplyError("Could not connect to the server to submit application.");
+      setApplyError("Unable to connect right now. Please try again.");
     } finally {
       setIsApplying(false);
     }
@@ -180,7 +286,7 @@ export default function JobDetailsTab({
     return (
       <div className="job-details-panel">
         <button type="button" className="back-btn" onClick={onBack}>
-          ← Saved Jobs
+          ← {isCapturedView ? "Captured" : "Saved Jobs"}
         </button>
         <div className="api-error-box" role="alert">
           <p className="api-error-item">{errorMsg}</p>
@@ -239,7 +345,7 @@ export default function JobDetailsTab({
               strokeLinejoin="round"
             />
           </svg>
-          <span>Saved Jobs</span>
+          <span>{isCapturedView ? "Captured" : "Saved Jobs"}</span>
         </button>
 
         <div className="job-details-top-actions">
@@ -253,97 +359,68 @@ export default function JobDetailsTab({
               Original Posting ↗
             </a>
           )}
-          <button
-            type="button"
-            className="btn-delete-sm"
-            onClick={() => setShowDeleteConfirm(true)}
-            disabled={isDeleting}
-          >
-            Delete
-          </button>
-          <button
-            type="button"
-            className={`btn-apply-top ${
-              hasApplied ? "btn-apply-top--applied" : ""
-            }`}
-            onClick={() => {
-              if (!hasApplied) {
-                setApplyError("");
-                setShowResumePicker((prev) => !prev);
-              }
-            }}
-            disabled={isApplying || hasApplied}
-          >
-            {hasApplied ? "Applied ✓" : "Apply"}
-          </button>
-        </div>
-      </div>
-
-      {showResumePicker && !hasApplied && (
-        <div
-          className="apply-picker-card"
-          role="region"
-          aria-label="Choose resume to apply"
-        >
-          <div className="apply-picker-head">
-            <h3 className="apply-picker-title">Choose Resume to Apply</h3>
+          {isCapturedView ? (
             <button
               type="button"
-              className="capture-banner-close"
-              onClick={() => setShowResumePicker(false)}
-              aria-label="Close resume picker"
+              className={`btn-save-top ${
+                isSaved ? "btn-save-top--saved" : ""
+              }`}
+              onClick={handleSaveCapturedJob}
+              disabled={isSavingJob || isSaved}
             >
-              ×
+              {isSavingJob ? "Saving..." : isSaved ? "Saved ✓" : "Save Job"}
             </button>
-          </div>
-
-          {resumes.length === 0 ? (
-            <p className="dash-empty-sub">
-              No resumes found. Upload a resume in Settings first.
-            </p>
           ) : (
             <>
-              <div className="apply-picker-list">
-                {resumes.map((r) => (
-                  <label
-                    key={r.id}
-                    className={`apply-picker-option ${
-                      selectedResumeId === r.id
-                        ? "apply-picker-option--active"
-                        : ""
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="apply-resume"
-                      checked={selectedResumeId === r.id}
-                      onChange={() => setSelectedResumeId(r.id)}
-                    />
-                    <span className="apply-picker-name">{r.fileName}</span>
-                  </label>
-                ))}
-              </div>
-              <div className="apply-picker-actions">
+              {currentSavedJobId && (
                 <button
                   type="button"
-                  className="btn-refresh-sm"
-                  onClick={() => setShowResumePicker(false)}
+                  className="btn-delete-sm"
+                  onClick={() => setShowDeleteConfirm(true)}
+                  disabled={isDeleting}
                 >
-                  Cancel
+                  Delete
                 </button>
-                <button
-                  type="button"
-                  className="btn-apply-top"
-                  onClick={handleConfirmApply}
-                  disabled={isApplying || !selectedResumeId}
-                >
-                  {isApplying ? "Submitting..." : "Confirm & Apply"}
-                </button>
-              </div>
+              )}
+              <button
+                type="button"
+                className={`btn-apply-top ${
+                  hasApplied ? "btn-apply-top--applied" : ""
+                }`}
+                onClick={() => {
+                  if (!hasApplied) {
+                    setApplyError("");
+                    setShowResumePicker(true);
+                  }
+                }}
+                disabled={isApplying || hasApplied}
+              >
+                {hasApplied ? "Ready to Apply ✓" : "Ready to Apply"}
+              </button>
             </>
           )}
         </div>
-      )}
+      </div>
+
+      <ResumePickerModal
+        isOpen={!isCapturedView && showResumePicker && !hasApplied}
+        title="Choose Resume"
+        subtitle={
+          `${job.title || ""}${
+            job.company?.name ? ` • ${job.company.name}` : ""
+          }`
+        }
+        resumes={resumes}
+        selectedResumeId={selectedResumeId}
+        isSaving={isApplying}
+        scrollToTopOnOpen={true}
+        confirmLabel="Confirm Ready to Apply"
+        savingLabel="Saving..."
+        errorMsg={applyError}
+        onSelectResume={setSelectedResumeId}
+        onConfirm={handleConfirmApply}
+        onClose={() => setShowResumePicker(false)}
+      />
 
       {applyError && (
         <div className="api-error-box" role="alert">
@@ -362,7 +439,7 @@ export default function JobDetailsTab({
               </span>
               <h2 className="job-brief-title">{job.title}</h2>
             </div>
-            {job.extractionStatus && (
+            {job.extractionStatus && job.extractionStatus !== "COMPLETED" && (
               <span
                 className={`status-state-pill status-state-pill--${job.extractionStatus.toLowerCase()}`}
               >
@@ -397,80 +474,91 @@ export default function JobDetailsTab({
               </span>
             </div>
           </div>
-
-          {skills.length > 0 && (
-            <section className="job-brief-section">
-              <h3 className="resume-section-title">Skills Matrix</h3>
-              <div className="skills-matrix">
-                {highPrioritySkills.length > 0 && (
-                  <div className="skills-matrix-group">
-                    <span className="skills-group-label">Core Required</span>
-                    <div className="job-skills-wrap">
-                      {highPrioritySkills.map((skill, idx) => (
-                        <span
-                          key={skill.id || skill.slug || idx}
-                          className="job-skill-pill job-skill-pill--high"
-                        >
-                          {skill.name}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {coreRequiredSkills.length > 0 && (
-                  <div className="skills-matrix-group">
-                    <span className="skills-group-label">Additional Required</span>
-                    <div className="job-skills-wrap">
-                      {coreRequiredSkills.map((skill, idx) => (
-                        <span
-                          key={skill.id || skill.slug || idx}
-                          className="job-skill-pill job-skill-pill--req"
-                        >
-                          {skill.name}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {preferredSkills.length > 0 && (
-                  <div className="skills-matrix-group">
-                    <span className="skills-group-label">Nice to Have</span>
-                    <div className="job-skills-wrap">
-                      {preferredSkills.map((skill, idx) => (
-                        <span
-                          key={skill.id || skill.slug || idx}
-                          className="job-skill-pill job-skill-pill--pref"
-                        >
-                          {skill.name}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </section>
-          )}
-
-          {paragraphs.length > 0 && (
-            <section className="job-brief-section">
-              <h3 className="resume-section-title">Role Overview</h3>
-              <div className="job-description-body">
-                {paragraphs.map((para, idx) => (
-                  <p key={idx}>{para}</p>
-                ))}
-              </div>
-            </section>
-          )}
         </div>
       </article>
 
-      <ComparisonSection
-        jobPostingId={job.id}
-        userId={userId}
-        activeResume={activeResume}
-      />
+      {!isCapturedView && (
+        <ComparisonSection
+          jobPostingId={job.id}
+          savedJobId={currentSavedJobId || capturedJob?.captureId}
+          userId={userId}
+          activeResume={activeResume}
+        />
+      )}
+
+      {(skills.length > 0 || paragraphs.length > 0) && (
+        <article className="job-brief-card">
+          <div className="job-brief-body">
+            {skills.length > 0 && (
+              <section className="job-brief-section">
+                <h3 className="resume-section-title">Skills Matrix</h3>
+                <div className="skills-matrix">
+                  {highPrioritySkills.length > 0 && (
+                    <div className="skills-matrix-group">
+                      <span className="skills-group-label">Core Required</span>
+                      <div className="job-skills-wrap">
+                        {highPrioritySkills.map((skill, idx) => (
+                          <span
+                            key={skill.id || skill.slug || idx}
+                            className="job-skill-pill job-skill-pill--high"
+                          >
+                            {skill.name}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {coreRequiredSkills.length > 0 && (
+                    <div className="skills-matrix-group">
+                      <span className="skills-group-label">
+                        Additional Required
+                      </span>
+                      <div className="job-skills-wrap">
+                        {coreRequiredSkills.map((skill, idx) => (
+                          <span
+                            key={skill.id || skill.slug || idx}
+                            className="job-skill-pill job-skill-pill--req"
+                          >
+                            {skill.name}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {preferredSkills.length > 0 && (
+                    <div className="skills-matrix-group">
+                      <span className="skills-group-label">Nice to Have</span>
+                      <div className="job-skills-wrap">
+                        {preferredSkills.map((skill, idx) => (
+                          <span
+                            key={skill.id || skill.slug || idx}
+                            className="job-skill-pill job-skill-pill--pref"
+                          >
+                            {skill.name}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {paragraphs.length > 0 && (
+              <section className="job-brief-section">
+                <h3 className="resume-section-title">Role Overview</h3>
+                <div className="job-description-body">
+                  {paragraphs.map((para, idx) => (
+                    <p key={idx}>{para}</p>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+        </article>
+      )}
 
       <ConfirmDeleteModal
         isOpen={showDeleteConfirm}
