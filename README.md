@@ -1,5 +1,8 @@
 # ApplyJobs
 
+**Website:** [applyflow-site.vercel.app](https://applyflow-site.vercel.app/)  
+**Chrome Extension:** [Install on Chrome Web Store](https://chromewebstore.google.com/detail/applyjobs/akdpagdaeienmigblfhddmabdckinmhj?authuser=0&hl=en)
+
 Event-driven job application tracker combining a Chrome extension with Spring Boot microservices, Apache Kafka, and a Python/LangGraph AI worker for resume parsing, job extraction, and resume-to-job matching.
 
 ## Overview
