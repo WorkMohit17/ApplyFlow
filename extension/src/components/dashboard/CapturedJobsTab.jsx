@@ -4,6 +4,43 @@ import { sanitizeUserError } from "../../utils/errorMessages.js";
 
 const CAPTURED_JOBS_KEY = "applyflow_captured_jobs";
 const CAPTURE_STATUS_KEY = "applyflow_capture_status";
+const MANUAL_DRAFT_KEY = "applyflow_manual_capture_draft";
+
+function readManualDraft() {
+  if (typeof chrome !== "undefined" && chrome.storage?.local) {
+    return new Promise((resolve) => {
+      chrome.storage.local.get([MANUAL_DRAFT_KEY], (res) => {
+        resolve(res?.[MANUAL_DRAFT_KEY] || null);
+      });
+    });
+  }
+  try {
+    const raw = window.localStorage.getItem(MANUAL_DRAFT_KEY);
+    return Promise.resolve(raw ? JSON.parse(raw) : null);
+  } catch {
+    return Promise.resolve(null);
+  }
+}
+
+function writeManualDraft(draft) {
+  if (typeof chrome !== "undefined" && chrome.storage?.local) {
+    if (draft?.isOpen) {
+      chrome.storage.local.set({ [MANUAL_DRAFT_KEY]: draft });
+    } else {
+      chrome.storage.local.remove([MANUAL_DRAFT_KEY]);
+    }
+    return;
+  }
+  try {
+    if (draft?.isOpen) {
+      window.localStorage.setItem(MANUAL_DRAFT_KEY, JSON.stringify(draft));
+    } else {
+      window.localStorage.removeItem(MANUAL_DRAFT_KEY);
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+}
 
 function formatSalary(min, max, currency) {
   if (!min && !max) return "";
@@ -60,13 +97,73 @@ export default function CapturedJobsTab({
   userId,
   onViewDetails,
   onOpenSavedJobs,
+  manualTrigger = null,
 }) {
   const [captures, setCaptures] = useState([]);
   const [captureBanner, setCaptureBanner] = useState(null);
   const [savingCaptureId, setSavingCaptureId] = useState(null);
   const [savedNotice, setSavedNotice] = useState("");
   const [saveError, setSaveError] = useState("");
+  const [showManualForm, setShowManualForm] = useState(false);
+  const [manualUrl, setManualUrl] = useState("");
+  const [manualTitle, setManualTitle] = useState("");
+  const [manualRawText, setManualRawText] = useState("");
+  const [manualError, setManualError] = useState("");
+  const [isSubmittingManual, setIsSubmittingManual] = useState(false);
+  const [isDraftHydrated, setIsDraftHydrated] = useState(false);
   const enrichedIdsRef = useRef(new Set());
+  const handledTriggerTokenRef = useRef(null);
+
+  useEffect(() => {
+    let active = true;
+    readManualDraft().then((draft) => {
+      if (!active) return;
+      if (draft?.isOpen && !handledTriggerTokenRef.current) {
+        setManualUrl(draft.pageUrl || "");
+        setManualTitle(draft.pageTitle || "");
+        setManualRawText(draft.rawText || "");
+        setManualError("");
+        setShowManualForm(true);
+      }
+      setIsDraftHydrated(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!manualTrigger?.token) return;
+    if (handledTriggerTokenRef.current === manualTrigger.token) return;
+    handledTriggerTokenRef.current = manualTrigger.token;
+    const nextUrl = manualTrigger.pageUrl || "";
+    const nextTitle = manualTrigger.pageTitle || "";
+    setManualUrl(nextUrl);
+    setManualTitle(nextTitle);
+    setManualRawText("");
+    setManualError("");
+    setShowManualForm(true);
+    writeManualDraft({
+      isOpen: true,
+      pageUrl: nextUrl,
+      pageTitle: nextTitle,
+      rawText: "",
+    });
+  }, [manualTrigger]);
+
+  useEffect(() => {
+    if (!isDraftHydrated) return;
+    if (showManualForm) {
+      writeManualDraft({
+        isOpen: true,
+        pageUrl: manualUrl,
+        pageTitle: manualTitle,
+        rawText: manualRawText,
+      });
+    } else {
+      writeManualDraft(null);
+    }
+  }, [isDraftHydrated, showManualForm, manualUrl, manualTitle, manualRawText]);
 
   const loadCaptures = useCallback(async () => {
     if (!userId) return;
@@ -143,6 +240,28 @@ export default function CapturedJobsTab({
             const status = body.data.extractionStatus || item.extractionStatus;
             const jobPostingId =
               body.data.jobPostingId ?? item.jobPostingId ?? null;
+
+            if (status === "FAILED" || status === "WAITING_FOR_CREDITS") {
+              const nextBanner = {
+                captureId: item.captureId,
+                pageTitle: item.pageTitle,
+                pageUrl: item.pageUrl,
+                extractionStatus: status,
+                outOfCredits: status === "WAITING_FOR_CREDITS",
+                message:
+                  status === "WAITING_FOR_CREDITS"
+                    ? "You are out of credits to capture this job."
+                    : sanitizeUserError(
+                        body.data.extractionErrorMessage,
+                        "Not a Job Description",
+                        "job"
+                      ),
+                updatedAt: body.data.updatedAt || new Date().toISOString(),
+              };
+              if (typeof chrome !== "undefined" && chrome.storage?.local) {
+                chrome.storage.local.set({ [CAPTURE_STATUS_KEY]: nextBanner });
+              }
+            }
 
             writeCapturedListToStorage((raw) => {
               if (status === "FAILED" || status === "WAITING_FOR_CREDITS") {
@@ -223,6 +342,102 @@ export default function CapturedJobsTab({
     }
   };
 
+  const openManualForm = (prefill = null) => {
+    setManualUrl(prefill?.pageUrl || "");
+    setManualTitle(prefill?.pageTitle || "");
+    setManualRawText("");
+    setManualError("");
+    setShowManualForm(true);
+  };
+
+  const handleSubmitManualCapture = async (event) => {
+    event.preventDefault();
+    if (!userId || isSubmittingManual) return;
+
+    const trimmedUrl = manualUrl.trim();
+    const trimmedTitle = manualTitle.trim();
+    const trimmedText = manualRawText.trim();
+
+    if (!/^https?:\/\/\S+/i.test(trimmedUrl)) {
+      setManualError("Please enter a valid job posting URL (starting with http:// or https://).");
+      return;
+    }
+    if (!trimmedTitle) {
+      setManualError("Please enter the job title.");
+      return;
+    }
+    if (trimmedText.length < 20) {
+      setManualError("Please paste the job description text from the webpage.");
+      return;
+    }
+
+    setManualError("");
+    setIsSubmittingManual(true);
+    try {
+      const idempotencyKey = crypto.randomUUID();
+      const response = await apiFetch(API_ENDPOINTS.CAPTURES.CREATE(userId), {
+        method: "POST",
+        body: JSON.stringify({
+          pageUrl: trimmedUrl,
+          pageTitle: trimmedTitle,
+          rawText: trimmedText,
+          idempotencyKey,
+          saveJob: false,
+        }),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || !body?.data) {
+        setManualError(
+          sanitizeUserError(
+            body?.error?.message,
+            "Unable to capture this job. Please try again.",
+            "job"
+          )
+        );
+        return;
+      }
+
+      const captureId =
+        body.data.id ?? body.data.captureId ?? body.data.jobPostingId;
+      const extractionStatus = body.data.extractionStatus || "RECEIVED";
+      const entry = {
+        captureId: captureId || idempotencyKey,
+        userId,
+        jobPostingId: body.data.jobPostingId ?? null,
+        pageTitle: trimmedTitle,
+        pageUrl: trimmedUrl,
+        extractionStatus,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+
+      writeCapturedListToStorage((raw) => {
+        const filtered = raw.filter(
+          (r) => String(r.captureId) !== String(entry.captureId)
+        );
+        return [entry, ...filtered].slice(0, 50);
+      });
+      setCaptures((prev) => {
+        const filtered = prev.filter(
+          (r) => String(r.captureId) !== String(entry.captureId)
+        );
+        return [entry, ...filtered];
+      });
+      dismissBanner();
+      setSaveError("");
+      setSavedNotice("");
+      setManualUrl("");
+      setManualTitle("");
+      setManualRawText("");
+      writeManualDraft(null);
+      setShowManualForm(false);
+    } catch {
+      setManualError("Unable to connect right now. Please try again.");
+    } finally {
+      setIsSubmittingManual(false);
+    }
+  };
+
   const handleQuickSave = async (item) => {
     if (!item?.jobPostingId || !userId || savingCaptureId) return;
     setSaveError("");
@@ -267,15 +482,142 @@ export default function CapturedJobsTab({
     }
   };
 
+  const closeManualForm = () => {
+    if (isSubmittingManual) return;
+    setManualError("");
+    writeManualDraft(null);
+    setShowManualForm(false);
+  };
+
+  if (showManualForm) {
+    return (
+      <div className="saved-jobs-panel">
+        <div className="job-details-topbar">
+          <button
+            type="button"
+            className="back-btn"
+            onClick={closeManualForm}
+          >
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M10 3.5L5.5 8L10 12.5"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span>Captured</span>
+          </button>
+        </div>
+
+        <section className="manual-capture-card">
+          <div className="manual-capture-head">
+            <h2 className="dash-page-title">Add Job</h2>
+            <p className="dash-page-sub">
+              Paste the job posting link, title, and job description text from the webpage. Your draft stays saved if you close the extension to copy more details.
+            </p>
+          </div>
+
+          {manualError && (
+            <div className="api-error-box" role="alert">
+              <p className="api-error-item">{manualError}</p>
+            </div>
+          )}
+
+          <form
+            className="manual-capture-form"
+            onSubmit={handleSubmitManualCapture}
+            noValidate
+          >
+            <div className="manual-field-group">
+              <label className="manual-field-label" htmlFor="manual-job-url">
+                Job Posting URL
+              </label>
+              <input
+                id="manual-job-url"
+                type="url"
+                className="manual-input"
+                placeholder="https://example.com/jobs/software-engineer"
+                value={manualUrl}
+                onChange={(e) => setManualUrl(e.target.value)}
+                disabled={isSubmittingManual}
+                required
+              />
+            </div>
+
+            <div className="manual-field-group">
+              <label className="manual-field-label" htmlFor="manual-job-title">
+                Job Title
+              </label>
+              <input
+                id="manual-job-title"
+                type="text"
+                className="manual-input"
+                placeholder="e.g. Senior Backend Engineer"
+                value={manualTitle}
+                onChange={(e) => setManualTitle(e.target.value)}
+                disabled={isSubmittingManual}
+                required
+              />
+            </div>
+
+            <div className="manual-field-group">
+              <label className="manual-field-label" htmlFor="manual-job-raw">
+                Job Description / Raw Text
+              </label>
+              <textarea
+                id="manual-job-raw"
+                className="manual-input manual-textarea"
+                rows={7}
+                placeholder="Copy and paste the full job description from the webpage..."
+                value={manualRawText}
+                onChange={(e) => setManualRawText(e.target.value)}
+                disabled={isSubmittingManual}
+                required
+              />
+            </div>
+
+            <div className="manual-capture-actions">
+              <button
+                type="button"
+                className="btn-mini-dismiss"
+                onClick={closeManualForm}
+                disabled={isSubmittingManual}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn-mini-view-status"
+                disabled={isSubmittingManual}
+              >
+                {isSubmittingManual ? "Saving..." : "Save Job"}
+              </button>
+            </div>
+          </form>
+        </section>
+      </div>
+    );
+  }
+
   return (
     <div className="saved-jobs-panel">
       <div className="settings-head">
-        <div>
+        <div className="settings-head-copy">
           <h2 className="dash-page-title">Captured</h2>
           <p className="dash-page-sub">
             Jobs you right-click &amp; capture appear here. Save the ones you want to track.
           </p>
         </div>
+
+        <button
+          type="button"
+          className="btn-add-job-plain"
+          onClick={() => openManualForm(null)}
+        >
+          Add Job
+        </button>
       </div>
 
       {savedNotice && (
@@ -328,7 +670,7 @@ export default function CapturedJobsTab({
                 {captureBanner.outOfCredits ||
                 captureBanner.extractionStatus === "WAITING_FOR_CREDITS"
                   ? "Out of Credits"
-                  : captureBanner.extractionStatus}
+                  : "Capture Notice"}
               </strong>
               <span>
                 {captureBanner.message
@@ -340,6 +682,23 @@ export default function CapturedJobsTab({
                   : "Unable to capture this job. Please try again."}
               </span>
             </div>
+            {!(
+              captureBanner.outOfCredits ||
+              captureBanner.extractionStatus === "WAITING_FOR_CREDITS"
+            ) && (
+              <button
+                type="button"
+                className="btn-manual-add"
+                onClick={() =>
+                  openManualForm({
+                    pageUrl: captureBanner.pageUrl || "",
+                    pageTitle: captureBanner.pageTitle || "",
+                  })
+                }
+              >
+                Add Job
+              </button>
+            )}
             <button
               type="button"
               className="capture-banner-close"

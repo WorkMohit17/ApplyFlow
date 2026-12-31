@@ -259,6 +259,7 @@ async function pollCaptureStatus(captureId, pageTitle, userId, pageUrl) {
         saveCaptureState({
           captureId,
           pageTitle,
+          pageUrl,
           extractionStatus: "FAILED",
           message: formatCaptureErrorMessage(body?.error?.message),
           updatedAt: new Date().toISOString(),
@@ -289,6 +290,7 @@ async function pollCaptureStatus(captureId, pageTitle, userId, pageUrl) {
         captureId,
         jobPostingId: data.jobPostingId ?? null,
         pageTitle,
+        pageUrl,
         extractionStatus: status,
         outOfCredits: isOutOfCredits,
         message: isOutOfCredits
@@ -310,6 +312,20 @@ async function pollCaptureStatus(captureId, pageTitle, userId, pageUrl) {
       }
 
       if (status === "FAILED") {
+        chrome.storage.local.set({
+          [CAPTURE_MINI_POPUP_KEY]: {
+            triggeredAt: Date.now(),
+            pageTitle,
+            pageUrl,
+          },
+        });
+        if (chrome.action?.openPopup) {
+          try {
+            Promise.resolve(chrome.action.openPopup()).catch(() => {});
+          } catch {
+            // Ignore if browser blocks programmatic popup open without gesture.
+          }
+        }
         setBadge("ERR", "#DC2626");
         return;
       }
@@ -320,6 +336,7 @@ async function pollCaptureStatus(captureId, pageTitle, userId, pageUrl) {
       saveCaptureState({
         captureId,
         pageTitle,
+        pageUrl,
         extractionStatus: "FAILED",
         message: "Unable to connect while checking captured job status.",
         updatedAt: new Date().toISOString(),
@@ -336,14 +353,17 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== "save-to-applyflow" || !tab?.id) return;
 
   const initialTitle = tab.title || "Saved Job";
+  const initialUrl = info.pageUrl || tab.url || "";
   chrome.storage.local.set({
     [CAPTURE_MINI_POPUP_KEY]: {
       triggeredAt: Date.now(),
       pageTitle: initialTitle,
+      pageUrl: initialUrl,
     },
   });
   saveCaptureState({
     pageTitle: initialTitle,
+    pageUrl: initialUrl,
     extractionStatus: "RECEIVED",
     message: "Capturing job to ApplyJobs...",
     updatedAt: new Date().toISOString(),
@@ -466,6 +486,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 
   saveCaptureState({
     pageTitle: extracted.pageTitle,
+    pageUrl: extracted.pageUrl,
     extractionStatus: "RECEIVED",
     message: "Saving job to ApplyJobs...",
     updatedAt: new Date().toISOString(),
@@ -491,6 +512,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     if (!response.ok || !body?.data) {
       saveCaptureState({
         pageTitle: extracted.pageTitle,
+        pageUrl: extracted.pageUrl,
         extractionStatus: "FAILED",
         message: formatCaptureErrorMessage(body?.error?.message),
         updatedAt: new Date().toISOString(),

@@ -157,6 +157,7 @@ export default function DashboardScreen({
   theme = "light",
   onToggleTheme,
   onLogoutSuccess,
+  manualCaptureTrigger = null,
 }) {
   const [resumes, setResumes] = useState([]);
   const [isLoadingResumes, setIsLoadingResumes] = useState(false);
@@ -172,6 +173,26 @@ export default function DashboardScreen({
   const [profileRefreshKey, setProfileRefreshKey] = useState(0);
   const [captureNotice, setCaptureNotice] = useState(null);
   const [capturedCount, setCapturedCount] = useState(0);
+  const [internalManualTrigger, setInternalManualTrigger] = useState(null);
+
+  useEffect(() => {
+    if (manualCaptureTrigger?.token) {
+      setInternalManualTrigger(manualCaptureTrigger);
+    }
+  }, [manualCaptureTrigger]);
+
+  const handleOpenManualCapture = (prefill = null) => {
+    setSelectedSavedJob(null);
+    setSelectedCapturedJob(null);
+    setSelectedApplicationId(null);
+    setInternalManualTrigger({
+      token: Date.now(),
+      pageUrl: prefill?.pageUrl || "",
+      pageTitle: prefill?.pageTitle || "",
+    });
+    scrollDashboardToTop();
+    onTabChange("captured");
+  };
 
   useEffect(() => {
     if (typeof chrome === "undefined" || !chrome.storage?.local) return undefined;
@@ -400,6 +421,7 @@ export default function DashboardScreen({
             setSelectedCapturedJob(item);
           }}
           onOpenSavedJobs={() => handleTabClick("saved-jobs")}
+          manualTrigger={internalManualTrigger}
         />
       );
     }
@@ -600,6 +622,21 @@ export default function DashboardScreen({
               </span>
             </div>
             <div className="dash-capture-toast-actions">
+              {captureNotice.extractionStatus === "FAILED" &&
+                !captureNotice.outOfCredits && (
+                  <button
+                    type="button"
+                    className="btn-manual-add"
+                    onClick={() =>
+                      handleOpenManualCapture({
+                        pageUrl: captureNotice.pageUrl || "",
+                        pageTitle: captureNotice.pageTitle || "",
+                      })
+                    }
+                  >
+                    Add Job
+                  </button>
+                )}
               <button
                 type="button"
                 className="btn-mini-view-status"

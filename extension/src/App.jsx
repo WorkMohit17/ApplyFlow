@@ -41,6 +41,7 @@ export default function App() {
   const [isSessionExpired, setIsSessionExpired] = useState(false);
   const [isCaptureMiniMode, setIsCaptureMiniMode] = useState(false);
   const [miniCaptureStatus, setMiniCaptureStatus] = useState(null);
+  const [manualCaptureTrigger, setManualCaptureTrigger] = useState(null);
   const fetchingUserRef = useRef(false);
 
   const isDashboardThemeAllowed =
@@ -187,6 +188,7 @@ export default function App() {
         setMiniCaptureStatus(
           statusData || {
             pageTitle: miniData.pageTitle || "Captured Job",
+            pageUrl: miniData.pageUrl || "",
             extractionStatus: "RECEIVED",
             message: "Capturing job to ApplyJobs...",
           }
@@ -289,10 +291,12 @@ export default function App() {
       chrome.storage.local.remove([
         SESSION_EXPIRED_KEY,
         "applyflow_job_comparisons",
+        "applyflow_manual_capture_draft",
       ]);
     }
     try {
       window.localStorage.removeItem("applyflow_job_comparisons");
+      window.localStorage.removeItem("applyflow_manual_capture_draft");
     } catch {
       // Ignore storage cleanup errors.
     }
@@ -379,6 +383,24 @@ export default function App() {
           )}
 
           <div className="capture-mini-actions">
+            {isFailed && !isOutOfCredits && (
+              <button
+                type="button"
+                className="btn-manual-add"
+                onClick={() => {
+                  setManualCaptureTrigger({
+                    token: Date.now(),
+                    pageUrl: miniCaptureStatus?.pageUrl || "",
+                    pageTitle: miniCaptureStatus?.pageTitle || "",
+                  });
+                  setIsCaptureMiniMode(false);
+                  setDashboardTab("captured");
+                  setScreen("dashboard");
+                }}
+              >
+                Add Job
+              </button>
+            )}
             <button
               type="button"
               className="btn-mini-view-status"
@@ -472,6 +494,7 @@ export default function App() {
             setTheme((prev) => (prev === "dark" ? "light" : "dark"))
           }
           onLogoutSuccess={handleSignOut}
+          manualCaptureTrigger={manualCaptureTrigger}
         />
       );
     }
